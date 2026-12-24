@@ -1,0 +1,13 @@
+# MBA JINN — base dependencies (pinned 2026-09-27).
+# Everything MBA JINN needs to run --text mode. No audio, no GPU, no API keys.
+pyyaml==6.0.3        # config.yaml parsing
+requests==2.34.2     # local Ollama HTTP client
+ddgs==9.16.0         # DuckDuckGo web search (optional, lazy-imported)
+pillow==12.3.0       # screenshots (optional, lazy-imported)
+trafilatura==2.2.0            # research: page text extraction (optional, lazy-imported)
+youtube-transcript-api==1.2.4 # research: YouTube transcripts (optional, lazy-imported)
+cryptography>=41.0.0           # licensing & security (Ed25519)
+google-api-python-client>=2.100.0  # Gmail API (OAuth)
+google-auth-oauthlib>=1.2.0        # Gmail OAuth consent flow
+twilio>=9.13.1                     # Twilio Voice real phone calls
+browser-use==1.0.10                # browser-use Chrome agent (lazy-imported)

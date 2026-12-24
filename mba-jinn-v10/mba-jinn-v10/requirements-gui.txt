@@ -1,0 +1,6 @@
+# MBA JINN v9 — Haath (GUI automation). Sirf is feature ke liye:
+# pip install -r requirements-gui.txt
+pyautogui>=0.9.54
+pynput>=1.7.6
+opencv-python-headless>=4.8.0   # click_on_image ki confidence ke liye (recommended)
+Pillow>=10.0.0                  # screenshot crops ke liye

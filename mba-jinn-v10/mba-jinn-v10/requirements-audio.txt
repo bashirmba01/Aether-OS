@@ -1,0 +1,11 @@
+# MBA JINN — audio dependencies for --voice mode (pinned 2026-09-27).
+# Install with: pip install -r requirements-audio.txt
+# NOTE (Windows): sounddevice ships wheels, so plain pip install works.
+# If a very old pip/setuptools gives trouble, upgrade pip first:
+#   python -m pip install --upgrade pip
+faster-whisper==1.2.1   # offline speech-to-text (Whisper, CPU int8)
+piper-tts==1.8.0        # offline text-to-speech (Piper voices)
+openwakeword==0.6.0     # offline wake-word detection
+sounddevice==0.5.6      # microphone / speaker access
+numpy==2.5.3            # audio buffers
+edge-tts==7.2.0         # FREE cloud TTS incl. Urdu (ur-PK) voices — no API key

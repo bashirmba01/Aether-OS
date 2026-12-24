@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>AETHER OS — Holographic Autonomous Agent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%23040812' stroke='%23e879f9' stroke-width='2.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./matrix-hud.css">
+</head>
+<body data-persona="mira" data-state="idle" data-stage-mode="holo">
+  <!-- Fullscreen Atmospheric, Uploaded Avatar Portrait & WebGL2 3D Hologram Stage -->
+  <canvas id="wave-canvas" class="stage-layer" aria-hidden="true"></canvas>
+  <canvas id="holo-canvas" class="stage-layer" aria-hidden="true"></canvas>
+  <nav class="stage-toolbar" aria-label="Centerpiece studio">
+    <span class="studio-label">VOLUMETRIC STUDIO /</span>
+    <button type="button" data-stage="holo" aria-pressed="true">01 Thermal Bust</button>
+    <button type="button" data-stage="reactor" aria-pressed="false">Reactor Core</button>
+    <button type="button" data-stage="cad" aria-pressed="false">02 CAD Viewer</button>
+    <button type="button" id="zen-toggle" aria-pressed="false">Zen HUD</button>
+  </nav>
+  <section id="cad-tools" class="cad-tools" aria-label="Blueprint controls" hidden>
+    <span class="studio-label">LOCAL GEOMETRY / NO UPLOAD</span>
+    <label>Primitive <select id="cad-primitive"><option value="reactor">Reactor assembly</option><option value="cube">Calibration cube</option></select></label>
+    <input id="cad-file" type="file" accept=".stl,.obj" hidden>
+    <button type="button" id="cad-load">Load STL / OBJ</button>
+    <button type="button" id="cad-reset">Reset View</button>
+    <p id="cad-detail" role="status">Drag to orbit · Wheel to zoom · Arrow keys to rotate</p>
+  </section>
+  <div id="cad-interaction" class="cad-interaction" tabindex="0" role="img" aria-label="Interactive wireframe viewport. Drag or use arrow keys to orbit; plus and minus zoom." hidden></div>
+  <div class="stage-caption">
+    <span id="assembly-label" role="status">ASSEMBLING... 0%</span>
+    <span id="stage-readout">THERMAL CONTOUR / NEURAL LINK</span>
+    <span class="stage-micro">AETHER / SPATIAL INTELLIGENCE SYSTEM</span>
+  </div>
+  <div id="avatar-stage-wrap" class="avatar-stage-wrap" hidden>
+    <div class="avatar-halo-outer" aria-hidden="true"></div>
+    <div class="avatar-halo-inner" aria-hidden="true"></div>
+    <img id="avatar-stage-img" class="avatar-stage-img" alt="Uploaded persona avatar portrait">
+    <div class="avatar-voice-ring" aria-hidden="true"></div>
+  </div>
+
+  <!-- Subtle Geometric HUD Frame & Reticle -->
+  <div class="hud-reticle" aria-hidden="true">
+    <span class="bracket tl"></span>
+    <span class="bracket tr"></span>
+    <span class="bracket bl"></span>
+    <span class="bracket br"></span>
+    <div class="reticle-tag">
+      <span id="reticle-index">01</span>
+      <span id="reticle-name">MIRA</span>
+      <span class="reticle-dot"></span>
+      <span id="reticle-state">CORE READY</span>
+      <span class="reticle-dot"></span>
+      <span id="emotion-label">CALM</span>
+    </div>
+  </div>
+
+  <!-- Orbiting Capability Satellites (Video 2 HUD Ring) -->
+  <nav id="orbital-ring" class="orbital-ring" aria-label="Agent subsystems">
+    <svg class="orbital-svg" viewBox="0 0 800 800" aria-hidden="true">
+      <circle cx="400" cy="400" r="295" class="orbit-track" />
+      <circle cx="400" cy="400" r="355" class="orbit-track secondary" />
+    </svg>
+    <button type="button" class="orbit-node" data-node="browser" data-angle="-138" data-drawer="mirror" style="--ang:-138deg">
+      <span class="orbit-dot"></span><span>BROWSER &amp; MIRROR</span>
+    </button>
+    <button type="button" class="orbit-node" data-node="skills" data-angle="-168" data-drawer="skills" style="--ang:-168deg">
+      <span class="orbit-dot"></span><span data-ability-count>ABILITIES · SYNCING</span>
+    </button>
+    <button type="button" class="orbit-node" data-node="pc" data-angle="-42" data-drawer="pc" style="--ang:-42deg">
+      <span class="orbit-dot"></span><span>PC HARDWARE</span>
+    </button>
+    <button type="button" class="orbit-node" data-node="gmail" data-angle="-8" data-prompt="Check my latest Gmail inbox emails" style="--ang:-8deg">
+      <span class="orbit-dot"></span><span>GMAIL &amp; COMMS</span>
+    </button>
+    <button type="button" class="orbit-node" data-node="whatsapp" data-angle="22" data-drawer="whatsapp" style="--ang:22deg">
+      <span class="orbit-dot"></span><span>WHATSAPP &amp; CALLS</span>
+    </button>
+    <button type="button" class="orbit-node" data-node="memory" data-angle="48" data-drawer="memory" style="--ang:48deg">
+      <span class="orbit-dot"></span><span>HYBRID MEMORY</span>
+    </button>
+  </nav>
+
+  <!-- Minimal Frameless Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-lockup">
+        <span class="brand-glyph" aria-hidden="true">◆</span>
+        <span class="brand-title">AETHER OS</span>
+        <span class="brand-sep">·</span>
+        <span id="conn-badge" class="status-pill"><span class="dot"></span><span>LINKED</span></span>
+      </div>
+    </div>
+
+    <div class="persona-switch" role="group" aria-label="Hologram persona">
+      <button type="button" class="persona-btn active" data-persona="mira">01 MIRA · Female</button>
+      <button type="button" class="persona-btn" data-persona="apex">02 APEX · Male</button>
+      <button type="button" class="persona-btn" data-persona="core">03 CORE 0</button>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="telemetry-pill" class="tele-pill" title="Open PC Hardware Control Deck">
+        <span id="tele-cpu">CPU —%</span>
+        <span>·</span>
+        <span id="tele-ram">RAM —%</span>
+        <span>·</span>
+        <span id="tele-vol">VOL —%</span>
+      </button>
+      <button type="button" id="toggle-ring-btn" class="ghost-btn" title="Toggle Orbital Ring">Ring</button>
+      <button type="button" id="open-phone-btn" class="ghost-btn" title="Direct Phone Link, Live Camera &amp; Voice Call">📱 Phone</button>
+      <button type="button" id="open-wa-btn" class="ghost-btn" title="WhatsApp Calls &amp; Auto-Chat">WhatsApp</button>
+      <button type="button" id="open-float-btn" class="ghost-btn float-launch-btn" title="Collapse Studio into Floating Companion Orb (Ctrl+Shift+A)">Float Orb</button>
+      <button type="button" id="open-deck-btn" class="accent-btn" aria-haspopup="dialog" aria-controls="control-drawer">Control Deck</button>
+      <div class="win-controls">
+        <button type="button" data-win="minimize" aria-label="Minimize window">—</button>
+        <button type="button" data-win="maximize" aria-label="Maximize window">□</button>
+        <button type="button" data-win="close" aria-label="Close window">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Floating Stream & Bottom Prompt Dock -->
+  <section id="floating-workspaces" class="floating-workspaces" aria-label="Floating artifact workspaces"></section>
+  <div id="stage-toast" class="stage-toast" role="status" hidden></div>
+  <main class="hud-workspace">
+    <svg id="matrix-fibers" class="matrix-fibers" aria-hidden="true"></svg>
+    <aside id="core-matrix-hud" class="core-matrix-hud" aria-label="Connected Neural Core Telemetry">
+      <div class="matrix-hud-head">
+        <span><i aria-hidden="true"></i> NEURAL SUBSYSTEMS <small>/ 04</small></span>
+        <button type="button" id="matrix-replay" title="Replay holographic opening sequence" aria-label="Replay holographic opening sequence">↻</button>
+      </div>
+      <button type="button" class="matrix-card is-live" data-matrix="memory" data-drawer="memory" title="Open Hybrid Memory Control Deck">
+        <span class="matrix-panel-index" aria-hidden="true">N / 01</span>
+        <div class="matrix-card-top">
+          <span class="matrix-title">NEURAL MEMORY</span>
+          <span id="matrix-mem-badge" class="matrix-badge is-live">SYNCING</span>
+        </div>
+        <div class="matrix-instrument-row">
+          <div class="matrix-orbital-gauge">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="gauge-track" cx="32" cy="32" r="27"/><circle class="gauge-orbit" cx="32" cy="32" r="27"/><circle class="gauge-inner" cx="32" cy="32" r="22"/></svg>
+            <span><strong id="matrix-memory-count">—</strong><small>FACTS</small></span>
+          </div>
+          <div class="matrix-instrument"><canvas class="matrix-scope" data-scope="memory" width="360" height="80" aria-hidden="true"></canvas><span class="matrix-instrument-caption">FTS5 / SEMANTIC NETWORK</span></div>
+        </div>
+        <div id="matrix-mem-detail" class="matrix-detail">Hybrid FTS5 · Context Ready</div>
+        <div class="matrix-bar-track"><span id="matrix-mem-bar" class="matrix-bar-fill" style="width:76%"></span></div>
+        <div class="matrix-panel-footer"><span>MEMORY BUS</span><span class="matrix-live-caption">AWAITING LINK</span></div>
+      </button>
+
+      <button type="button" class="matrix-card is-live" data-matrix="skills" data-drawer="skills" title="Open Skills &amp; Abilities Registry">
+        <span class="matrix-panel-index" aria-hidden="true">S / 02</span>
+        <div class="matrix-card-top">
+          <span class="matrix-title">SKILL MATRIX</span>
+          <span id="matrix-skill-badge" class="matrix-badge" data-ability-count>SYNCING</span>
+        </div>
+        <div id="matrix-skill-detail" class="matrix-detail">Built-ins · GitHub Agency · Obscura</div>
+        <canvas class="matrix-scope matrix-spectrum" data-scope="skills" width="480" height="88" aria-hidden="true"></canvas>
+        <div class="matrix-stat-row"><span>ENABLED <strong id="matrix-enabled-count">—</strong></span><span>CLOUD <strong id="matrix-cloud-count">—</strong></span><span>JOBS <strong id="matrix-job-count">—</strong></span></div>
+        <div class="matrix-panel-footer"><span>CAPABILITY BUS</span><span class="matrix-live-caption">AWAITING LINK</span></div>
+      </button>
+
+      <button type="button" class="matrix-card is-live" data-matrix="brain" data-drawer="agents" title="Switch Active AI Brain, Presets &amp; Workflows">
+        <span class="matrix-panel-index" aria-hidden="true">P / 03</span>
+        <div class="matrix-card-top">
+          <span class="matrix-title">PERSONA &amp; BRAIN</span>
+          <span id="matrix-brain-badge" class="matrix-badge is-live">GEMINI 3.5</span>
+        </div>
+        <div id="matrix-brain-detail" class="matrix-detail">MIRA · Live 3.8 Lahja Voice</div>
+        <canvas class="matrix-scope matrix-voice-trace" data-scope="brain" width="480" height="58" aria-hidden="true"></canvas>
+        <div class="matrix-panel-footer"><span>PERSONA CORE</span><span id="matrix-voice-state">STANDBY</span></div>
+      </button>
+
+      <button type="button" class="matrix-card is-live" data-matrix="system" data-drawer="pc" title="Open PC Hardware &amp; Live Windows Telemetry">
+        <span class="matrix-panel-index" aria-hidden="true">H / 04</span>
+        <div class="matrix-card-top">
+          <span class="matrix-title">SYSTEM CORE</span>
+          <span id="matrix-sys-badge" class="matrix-badge is-live">ONLINE</span>
+        </div>
+        <div id="matrix-sys-detail" class="matrix-detail">CPU —% · RAM —% · Windows —</div>
+        <div class="matrix-hardware-meters">
+          <span>CPU <i><b id="matrix-cpu-fill"></b></i><strong id="matrix-cpu-value">—%</strong></span>
+          <span>RAM <i><b id="matrix-ram-fill"></b></i><strong id="matrix-ram-value">—%</strong></span>
+        </div>
+        <div class="matrix-panel-footer"><span>WINDOWS TELEMETRY</span><span class="matrix-live-caption">AWAITING LINK</span></div>
+      </button>
+    </aside>
+
+    <section id="feed-dock" class="feed-dock" aria-label="Conversation and live action cards">
+      <div class="feed-head">
+        <span id="persona-subtitle" class="feed-sub">MIRA · Executive Neural Partner</span>
+        <div class="feed-actions">
+          <button type="button" id="toggle-feed-btn" class="mini-ghost">Compact</button>
+          <button type="button" id="clear-feed-btn" class="mini-ghost">Clear</button>
+        </div>
+      </div>
+      <div id="conversation-stream" class="conversation-stream"></div>
+    </section>
+
+    <div class="composer-wrap">
+      <div id="wa-call-bar" class="wa-call-bar" hidden>
+        <div class="wa-call-meta">
+          <span class="call-pulse" aria-hidden="true"></span>
+          <span id="wa-call-status-text">WhatsApp Call Active</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="wa-call-converse-btn" class="mini-ghost">Call Converse AI: OFF</button>
+          <button type="button" id="wa-bar-open-btn" class="mini-ghost">Call Deck</button>
+          <button type="button" id="wa-bar-end-btn" class="danger-btn">End Call</button>
+        </div>
+      </div>
+      <div id="attached-strip" class="attached-strip" hidden></div>
+      <form id="prompt-form" class="prompt-pill">
+        <button type="button" id="attach-btn" class="pill-icon-btn" title="Attach files for vision or OCR analysis">+</button>
+        <input id="prompt-input" type="text" autocomplete="off" placeholder="Ask MIRA anything — control PC, Chrome, Gmail, WhatsApp, workflows..." aria-label="Command or message prompt" />
+        <select id="mode-select" class="mode-pill" aria-label="Execution mode">
+          <option value="auto">Auto · Balanced</option>
+          <option value="fast">Fast PC</option>
+          <option value="deep">Deep Agent</option>
+          <option value="chat">Neural Chat</option>
+        </select>
+        <select id="pilot-mode-select" class="mode-pill pilot-mode-pill" aria-label="Desktop Pilot execution mode" title="Desktop Pilot Mode: Background (no mouse steal), Dry-run (preview highlight), or Drive (live input)">
+          <option value="background">Pilot: Background</option>
+          <option value="dry_run">Pilot: Dry-run</option>
+          <option value="drive">Pilot: Drive</option>
+        </select>
+        <button type="button" id="tts-toggle-btn" class="pill-toggle active" title="Toggle Neural Voice Reply">Speak</button>
+        <button type="button" id="mic-btn" class="mic-orb-btn" title="Start / Stop Live Gemini 3.8 Voice">
+          <span class="mic-wave" aria-hidden="true"></span>
+          <span id="mic-label">Live Mic</span>
+        </button>
+        <button type="submit" id="send-btn" class="send-pill-btn" aria-label="Send command">↑</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Slide-Over Native Control Drawer (Mirror / PC / Memory / Skills / Agents & Settings) -->
+  <dialog id="control-drawer" class="aether-drawer" aria-labelledby="drawer-title">
+    <div class="drawer-sheet">
+      <header class="drawer-header">
+        <div class="drawer-title-wrap">
+          <h1 id="drawer-title">Aether Control Deck</h1>
+          <span id="drawer-brain-badge" class="status-pill"><span class="dot"></span><span>READY</span></span>
+        </div>
+        <button type="button" id="drawer-close-btn" class="ghost-btn" autofocus>Close</button>
+      </header>
+
+      <nav class="drawer-tabs" role="tablist" aria-label="Control sections">
+        <button type="button" class="dtab active" data-tab="pc" role="tab" aria-selected="true">PC Controls</button>
+        <button type="button" class="dtab" data-tab="mirror" role="tab" aria-selected="false">Live Mirror</button>
+        <button type="button" class="dtab" data-tab="whatsapp" role="tab" aria-selected="false">WhatsApp &amp; Calls</button>
+        <button type="button" class="dtab" data-tab="memory" role="tab" aria-selected="false">Hybrid Memory</button>
+        <button type="button" class="dtab" data-tab="skills" role="tab" aria-selected="false" data-ability-count>Abilities</button>
+        <button type="button" class="dtab" data-tab="agents" role="tab" aria-selected="false">Agents &amp; Brain</button>
+        <button type="button" class="dtab" data-tab="settings" role="tab" aria-selected="false">Settings &amp; Holo HD</button>
+      </nav>
+
+      <div id="drawer-toast" class="drawer-toast" hidden></div>
+
+      <!-- TAB: PC CONTROLS -->
+      <section class="dpanel active" data-panel="pc">
+        <div class="stat-grid">
+          <div class="stat-box"><span class="lbl">CPU</span><strong id="pc-cpu">—%</strong></div>
+          <div class="stat-box"><span class="lbl">RAM</span><strong id="pc-ram">—%</strong><small id="pc-ram-sub"></small></div>
+          <div class="stat-box"><span class="lbl">STORAGE</span><strong id="pc-disk">—</strong><small id="pc-disk-sub"></small></div>
+          <div class="stat-box"><span class="lbl">POWER</span><strong id="pc-power">—</strong><small id="pc-fg"></small></div>
+        </div>
+
+        <div class="deck-card">
+          <h2>Audio, Display &amp; Media</h2>
+          <div class="slider-row">
+            <label for="vol-slider">Volume <span id="vol-readout">60%</span></label>
+            <input id="vol-slider" type="range" min="0" max="100" value="60">
+            <button type="button" id="mute-btn" class="ghost-btn">Mute</button>
+          </div>
+          <div class="slider-row">
+            <label for="bright-slider">Brightness <span id="bright-readout">70%</span></label>
+            <input id="bright-slider" type="range" min="5" max="100" value="70">
+            <div class="btn-row">
+              <button type="button" data-media="prev" class="ghost-btn">⏮</button>
+              <button type="button" data-media="play_pause" class="accent-btn">⏯ Play/Pause</button>
+              <button type="button" data-media="next" class="ghost-btn">⏭</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <h2>Clipboard, Split Screen &amp; Guarded Power</h2>
+          <div class="inline-row">
+            <input id="clip-input" type="text" placeholder="Set PC clipboard text...">
+            <button type="button" id="clip-set-btn" class="accent-btn">Copy</button>
+            <button type="button" id="clip-get-btn" class="ghost-btn">Read</button>
+          </div>
+          <div class="inline-row">
+            <input id="tile-left" type="text" value="chrome" placeholder="Left app">
+            <input id="tile-right" type="text" value="notepad" placeholder="Right app">
+            <button type="button" id="tile-btn" class="ghost-btn">Tile Split</button>
+            <button type="button" data-power="lock" class="ghost-btn">Lock PC</button>
+            <button type="button" data-power="sleep" class="warn-btn">Sleep</button>
+            <button type="button" data-power="restart" class="danger-btn">Restart</button>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <h2>Open Windows (<span id="win-count">0</span>)</h2>
+          <div id="windows-list" class="item-list"></div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Quick App Launcher</h2>
+            <input id="app-filter-input" type="search" placeholder="Filter installed apps...">
+          </div>
+          <div id="apps-chip-grid" class="chip-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB: LIVE MIRROR -->
+      <section class="dpanel" data-panel="mirror">
+        <div class="mirror-bar">
+          <div class="btn-row">
+            <button type="button" id="mirror-browser-btn" class="accent-btn">Browser Mirror</button>
+            <button type="button" id="mirror-desktop-btn" class="ghost-btn">PC Desktop Mirror</button>
+            <button type="button" id="mirror-gmail-btn" class="ghost-btn">Open Gmail</button>
+            <button type="button" id="mirror-wa-btn" class="ghost-btn">WhatsApp Web</button>
+          </div>
+          <button type="button" id="mirror-refresh-btn" class="ghost-btn">↻ Capture</button>
+        </div>
+        <div id="mirror-nav-row" class="inline-row">
+          <input id="mirror-url-input" type="url" placeholder="https://mail.google.com/ or any site...">
+          <button type="button" id="mirror-go-btn" class="accent-btn">Navigate</button>
+        </div>
+        <div class="mirror-stage">
+          <div id="mirror-meta" class="mirror-meta">Mirror idle — click Capture or Navigate</div>
+          <img id="mirror-img" alt="Live screen or browser mirror preview" hidden>
+        </div>
+        <div id="mirror-type-row" class="inline-row">
+          <input id="mirror-type-input" type="text" placeholder="Type into active element in Browser Mirror...">
+          <button type="button" id="mirror-type-btn" class="accent-btn">Send Text</button>
+        </div>
+      </section>
+
+      <!-- TAB: WHATSAPP & CALLS -->
+      <section class="dpanel" data-panel="whatsapp">
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>WhatsApp Dialer &amp; Call Integration</h2>
+            <span id="wa-panel-call-status" class="status-pill">No Active Call</span>
+          </div>
+          <div class="settings-grid">
+            <label>Contact / Phone Number
+              <input id="wa-contact" type="text" placeholder="e.g. Ali, +923001234567, Client Name">
+            </label>
+            <label>Message or Call Topic / Context
+              <input id="wa-message" type="text" placeholder="Optional message or what MIRA/APEX should discuss...">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="wa-voice-call-btn" class="accent-btn">📞 Voice Call</button>
+            <button type="button" id="wa-video-call-btn" class="ghost-btn">📹 Video Call</button>
+            <button type="button" id="wa-send-btn" class="ghost-btn">Send Message</button>
+            <button type="button" id="wa-verify-btn" class="ghost-btn">Verify Sent</button>
+            <button type="button" id="wa-end-call-btn" class="danger-btn">End Call</button>
+            <button type="button" id="wa-check-call-btn" class="ghost-btn">Check Status</button>
+            <button type="button" id="wa-read-btn" class="ghost-btn">Read Inbox</button>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Twilio Real Phone Call &amp; Voice Gateway</h2>
+            <span id="twilio-status-badge" class="badge-pill">Checking...</span>
+          </div>
+          <p class="hint-text">Dials real phone numbers via Twilio Voice behind the approval gate (emergency numbers blocked). Set <code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, and <code>TWILIO_PHONE_NUMBER</code> env vars.</p>
+          <div class="settings-grid">
+            <label>Phone Number (E.164 or +92 / 03xx)
+              <input id="twilio-phone-input" type="text" placeholder="e.g. +923001234567 or 03001234567">
+            </label>
+            <label>First Spoken Message (TTS)
+              <input id="twilio-msg-input" type="text" placeholder="Hello! MIRA calling on behalf of...">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="twilio-call-btn" class="accent-btn">📞 Request Phone Call</button>
+            <button type="button" id="twilio-refresh-btn" class="ghost-btn">Refresh Calls</button>
+          </div>
+          <div id="twilio-calls-list" class="item-list"></div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Live Call Converse AI (MIRA / APEX Voice Bridge)</h2>
+            <button type="button" id="wa-converse-toggle-btn" class="accent-btn">Arm Call Converse AI</button>
+          </div>
+          <p class="hint-text">Arms live Gemini 3.8 + Neural voice and routes replies to the selected Output Speaker / Virtual Audio Cable. Choose a virtual cable in Settings to feed MIRA/APEX directly into an active WhatsApp Desktop call mic.</p>
+          <div class="inline-row">
+            <input id="wa-call-reply-input" type="text" placeholder="Have MIRA/APEX speak this or generate a reply in-call...">
+            <button type="button" id="wa-call-speak-btn" class="ghost-btn">Speak Now</button>
+            <button type="button" id="wa-call-ai-reply-btn" class="accent-btn">AI Smart Reply</button>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>WhatsApp Auto-Chat Autopilot</h2>
+            <span id="wa-autopilot-status" class="key-badge">Inactive</span>
+          </div>
+          <label class="check-row">
+            <input id="wa-autopilot-enabled" type="checkbox">
+            <span>Enable Autonomous Incoming Reply Monitor</span>
+          </label>
+          <div class="settings-grid">
+            <label>Reply Style / Persona Rule
+              <input id="wa-autopilot-persona" type="text" placeholder="Polite executive assistant in Roman Urdu &amp; English">
+            </label>
+            <label>VIP / Filter Contacts (comma-separated, optional)
+              <input id="wa-autopilot-contacts" type="text" placeholder="Leave blank for all unread chats">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="wa-autopilot-save-btn" class="accent-btn">Save Autopilot Config</button>
+            <button type="button" id="wa-autopilot-refresh-btn" class="ghost-btn">Refresh Status</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: HYBRID MEMORY -->
+      <section class="dpanel" data-panel="memory">
+        <div class="deck-card">
+          <h2>Store Fact in Hybrid Memory (L0/L1/L2 + SQLite)</h2>
+          <form id="memory-add-form" class="inline-row">
+            <input id="mem-key" type="text" placeholder="Key (e.g. brand, email_tone)" required>
+            <input id="mem-val" type="text" placeholder="Fact or preference value..." required>
+            <button type="submit" class="accent-btn">Remember</button>
+          </form>
+        </div>
+        <div class="deck-card">
+          <h2>Active Cross-Session Context</h2>
+          <pre id="memory-context-view" class="code-box">Loading memory...</pre>
+        </div>
+      </section>
+
+      <!-- TAB: 110+ SKILLS -->
+      <section class="dpanel" data-panel="skills">
+        <div class="inline-row">
+          <input id="skill-filter-input" type="search" placeholder="Search skills (obscura, seo, marketing, cybersecurity, email, hermes...)">
+          <span id="skill-count-badge" class="status-pill">0 abilities</span>
+        </div>
+        <div id="skills-list" class="item-list"></div>
+      </section>
+
+      <!-- TAB: AGENTS & FLEET -->
+      <section class="dpanel" data-panel="agents">
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Active AI Brain &amp; Provider Routing</h2>
+            <span id="brain-status-badge" class="badge-pill">Loading...</span>
+          </div>
+          <p class="hint-text">Auto-routes tool execution to high-accuracy Gemini 3.5 / 3.8 or switch providers live without restarting.</p>
+          <div id="brain-cards" class="brain-grid"></div>
+        </div>
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Obscura Parallel Browser Engine</h2>
+            <span id="obscura-status-badge" class="badge-pill">Checking...</span>
+          </div>
+          <div id="obscura-summary" class="hint-text">Inspecting parallel browser sessions, profiles, and proxies...</div>
+          <div class="btn-row">
+            <button type="button" id="obscura-refresh-btn" class="mini-ghost">Refresh Obscura</button>
+          </div>
+        </div>
+        <div class="deck-card">
+          <h2>GitHub Agency Role Presets (msitarzewski)</h2>
+          <p class="hint-text">1-click spawn specialist agents with pre-wired skills, instructions, and isolated workspaces.</p>
+          <div id="presets-list" class="item-list"></div>
+        </div>
+        <div class="deck-card">
+          <h2>Autonomous Workflow Templates</h2>
+          <div id="workflows-list" class="item-list"></div>
+        </div>
+        <div class="deck-card">
+          <h2>Running &amp; Recent Pilot Tasks</h2>
+          <div id="tasks-list" class="item-list"></div>
+        </div>
+        <div class="deck-card">
+          <h2>Isolated Multi-Agent Browser Fleet</h2>
+          <div id="agents-list" class="item-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: SETTINGS & HOLO HD -->
+      <section class="dpanel" data-panel="settings">
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Avatar Image Upload &amp; Holo Stage</h2>
+            <button type="button" id="holo-reset-btn" class="mini-ghost">Reset Studio</button>
+          </div>
+          <div class="avatar-upload-row">
+            <img id="avatar-thumb" class="avatar-thumb" alt="Current persona image preview" hidden>
+            <div class="avatar-upload-meta">
+              <div id="avatar-status-lbl" class="mirror-meta">3D HD Hologram active for MIRA</div>
+              <div class="btn-row">
+                <input id="avatar-file-input" type="file" accept="image/*" hidden>
+                <button type="button" id="avatar-upload-btn" class="accent-btn">Upload Image Avatar</button>
+                <button type="button" id="avatar-clear-btn" class="ghost-btn">Use 3D Hologram</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <label>Stage Visual Mode
+              <select id="holo-stage-mode">
+                <option value="holo" selected>Thermal Contour Bust</option>
+                <option value="reactor">Reactor Core HUD · Live FFT</option>
+                <option value="cad">02 CAD / Blueprint Viewer</option>
+                <option value="photo">Uploaded Portrait Avatar (Animated)</option>
+                <option value="hybrid">Uploaded Portrait + Hologram Aura</option>
+              </select>
+            </label>
+            <label>Render Fidelity
+              <select id="holo-quality">
+                <option value="standard">Standard (Balanced GPU)</option>
+                <option value="hd">HD Sculpture</option>
+                <option value="ultra" selected>Ultra · Dense Thermal Contours</option>
+              </select>
+            </label>
+            <label>Hologram Color Aura
+              <select id="holo-theme">
+                <option value="auto" selected>Thermal Auto (Cyan / Amber)</option>
+                <option value="royal_orchid">Royal Orchid Violet</option>
+                <option value="rose_nebula">Rose Nebula Magenta</option>
+                <option value="cyber_cyan">Cyber Ice Cyan</option>
+                <option value="solar_gold">Solar Amber Gold</option>
+                <option value="emerald_matrix">Emerald Matrix</option>
+              </select>
+            </label>
+          </div>
+          <div class="slider-row">
+            <label for="holo-glow">Holo Glow</label>
+            <input id="holo-glow" type="range" min="0.5" max="2.2" step="0.05" value="1.25">
+            <span id="holo-glow-val">1.25×</span>
+          </div>
+          <div class="slider-row">
+            <label for="holo-speed">Motion Speed</label>
+            <input id="holo-speed" type="range" min="0.2" max="2.2" step="0.05" value="1.0">
+            <span id="holo-speed-val">1.00×</span>
+          </div>
+          <div class="slider-row">
+            <label for="holo-parallax">Head Parallax</label>
+            <input id="holo-parallax" type="range" min="0.0" max="2.0" step="0.05" value="1.0">
+            <span id="holo-parallax-val">1.00×</span>
+          </div>
+          <div class="inline-row">
+            <label class="check-row"><input id="holo-autorotate" type="checkbox" checked><span>Auto-Rotate Bust</span></label>
+            <label class="check-row"><input id="holo-ring-setting" type="checkbox" checked><span>Show Orbital Node Ring</span></label>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>BA Emotional Voice &amp; Audio Routing</h2>
+            <button type="button" id="audio-refresh-btn" class="mini-ghost">Refresh Devices</button>
+          </div>
+          <div class="settings-grid">
+            <label>Voice Engine (Urdu / Pashto / EN)
+              <select id="voice-mode-select">
+                <option value="auto" selected>BA Gemini 3.8 Expressive Stream (Fastest + Auto Live Failover)</option>
+                <option value="expressive">Gemini 3.8 Pro Emotion (High-Fidelity Stream -&gt; Live Fallback)</option>
+                <option value="edge-tts">Edge Neural Multilingual Fallback</option>
+                <option value="live">Gemini 3.8 Live Mouth / Mic First</option>
+              </select>
+            </label>
+            <label>Spoken Lahja / Regional Accent
+              <select id="voice-accent-select">
+                <option value="auto" selected>Auto Match (Pakistani Urdu / Pashto / EN)</option>
+                <option value="pakistani_urdu">Pakistani Urdu &amp; Roman Urdu Lahja</option>
+                <option value="pashto">Pakistani Pashto / Khyber Lahja</option>
+                <option value="british">Warm British Executive</option>
+                <option value="american">Natural American Crisp</option>
+              </select>
+            </label>
+            <label>Emotional Delivery Style
+              <select id="voice-emotion-select">
+                <option value="" selected>Auto Context Emotion (BA Style)</option>
+                <option value="warm">Warm &amp; Caring</option>
+                <option value="delighted">Delighted &amp; Bright</option>
+                <option value="playful">Playful &amp; Light</option>
+                <option value="soft">Soft &amp; Gentle</option>
+                <option value="whisper">Intimate Hushed Whisper</option>
+                <option value="urgent">Urgent &amp; Crisp</option>
+                <option value="neutral">Studio Neutral</option>
+              </select>
+            </label>
+            <label>Speaking Rate <span id="voice-rate-val" class="val-chip">1.05x</span>
+              <input id="voice-rate-slider" type="range" min="0.85" max="1.30" step="0.05" value="1.05" />
+            </label>
+            <label>MIRA Female Voice Profile
+              <select id="voice-female-select">
+                <option value="Aoede" selected>Aoede · BA Gemini Expressive (EN / UR / PS)</option>
+                <option value="Kore">Kore · Gemini Warm Executive (EN / UR / PS)</option>
+                <option value="Leda">Leda · Gemini Soft Intimate (EN / UR / PS)</option>
+                <option value="Zephyr">Zephyr · Gemini Bright Youthful (EN / UR / PS)</option>
+                <option value="en-US-AvaMultilingualNeural">Ava Multilingual (Edge Neural)</option>
+                <option value="en-US-JennyNeural">Jenny Neural (Edge EN)</option>
+                <option value="ur-PK-UzmaNeural">Uzma (Edge Urdu Script)</option>
+              </select>
+            </label>
+            <label>APEX Male Voice Profile
+              <select id="voice-male-select">
+                <option value="Charon" selected>Charon · BA Gemini Architect (EN / UR / PS)</option>
+                <option value="Fenrir">Fenrir · Gemini Deep Bold (EN / UR / PS)</option>
+                <option value="Orus">Orus · Gemini Steady Executive (EN / UR / PS)</option>
+                <option value="Puck">Puck · Gemini Energetic Crisp (EN / UR / PS)</option>
+                <option value="en-US-AndrewMultilingualNeural">Andrew Multilingual (Edge Neural)</option>
+                <option value="en-GB-RyanNeural">Ryan Neural (British Architect)</option>
+                <option value="ur-PK-AsadNeural">Asad (Edge Urdu Script)</option>
+              </select>
+            </label>
+            <label>Microphone Input
+              <select id="audio-input-select"><option value="">Default System Microphone</option></select>
+            </label>
+            <label>Speaker / Call Cable Output
+              <select id="audio-output-select"><option value="">Default System Speaker</option></select>
+            </label>
+          </div>
+          <div class="btn-row">
+            <select id="voice-test-lang" aria-label="Voice test language">
+              <option value="auto" selected>Test: Mixed Urdu / EN</option>
+              <option value="urdu">Test: Pakistani Urdu</option>
+              <option value="pashto">Test: Pakistani Pashto</option>
+              <option value="english">Test: Crisp English</option>
+            </select>
+            <button type="button" id="voice-test-btn" class="accent-btn">🔊 Test BA Emotional Voice</button>
+          </div>
+        </div>
+
+        <div class="deck-card" id="phone-link-card">
+          <div class="card-head-row">
+            <h2>📱 Direct Phone Link (Camera, Call &amp; PC Control)</h2>
+            <span id="phone-status-badge" class="badge-pill">Initializing...</span>
+          </div>
+          <p id="phone-status-detail" class="hint-text">Aether OS automatically starts the Phone Bridge on launch. Pair once via QR, or activate Tailscale / Named Tunnel for a permanent link that never changes on restart.</p>
+          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:8px 0;">
+            <img id="phone-qr-img" src="" alt="Scan with phone camera" hidden style="width:136px; height:136px; border-radius:10px; background:#fff; padding:6px; border:1px solid rgba(0,242,254,0.4);">
+            <div style="flex:1; min-width:210px; display:flex; flex-direction:column; gap:8px;">
+              <input id="phone-best-url" type="text" readonly value="Connecting Phone Bridge..." style="font-size:11px;">
+              <div class="btn-row">
+                <button type="button" id="phone-copy-btn" class="accent-btn">Copy Phone Link</button>
+                <button type="button" id="phone-open-btn" class="ghost-btn">Open</button>
+                <button type="button" id="phone-reconnect-btn" class="ghost-btn">↻ Reconnect</button>
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:12px;">
+                <input id="phone-autostart-chk" type="checkbox" checked> Auto-connect Phone Bridge whenever Aether OS opens
+              </label>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button type="button" id="phone-tailscale-btn" class="ghost-btn">🔗 Activate Tailscale Permanent Link (Zero Repeat QR)</button>
+          </div>
+          <div class="inline-row" style="margin-top:8px;">
+            <input id="phone-tunnel-url" type="url" placeholder="Optional Fixed Tunnel Domain (https://mira.yourdomain.com)">
+            <input id="phone-tunnel-token" type="password" placeholder="Optional Cloudflare Tunnel Token">
+            <button type="button" id="phone-save-btn" class="ghost-btn">Save Permanent Tunnel</button>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <div class="card-head-row">
+            <h2>Gmail API OAuth 2.0 &amp; Cloud Channels</h2>
+            <span id="gmail-status-badge" class="badge-pill">Checking...</span>
+          </div>
+          <p id="gmail-status-detail" class="hint-text">Checking Gmail OAuth token / secrets, WhatsApp Cloud, and Twilio env readiness...</p>
+          <div class="btn-row">
+            <button type="button" id="gmail-connect-btn" class="accent-btn">Verify / Connect Gmail OAuth</button>
+            <button type="button" id="gmail-inbox-btn" class="ghost-btn">Check Inbox</button>
+            <button type="button" id="gmail-disconnect-btn" class="ghost-btn">Switch / Disconnect Gmail</button>
+          </div>
+        </div>
+
+        <div class="deck-card">
+          <h2>DPAPI Encrypted Provider Keys (Local Vault)</h2>
+          <form id="keys-form" class="stack-form">
+            <label>Gemini Key (Live 3.8 Audio + Vision) <span id="gem-status" class="key-badge"></span>
+              <input id="key-gemini" type="password" placeholder="Paste new Gemini key to update...">
+            </label>
+            <label>OpenRouter Key (Autonomous Brain) <span id="or-status" class="key-badge"></span>
+              <input id="key-openrouter" type="password" placeholder="Paste new OpenRouter key to update...">
+            </label>
+            <label>Composio Key (Gmail / Calendar / Connected Apps) <span id="comp-status" class="key-badge"></span>
+              <input id="key-composio" type="password" placeholder="Paste new Composio key to update...">
+            </label>
+            <button type="submit" class="accent-btn">Save &amp; Sync Keys</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Confirmation Dialog for Policy Approvals -->
+  <dialog id="policy-dialog" class="aether-modal" aria-labelledby="policy-title">
+    <h1 id="policy-title">Pilot Authorization Required</h1>
+    <p id="policy-reason"></p>
+    <pre id="policy-detail" class="code-box"></pre>
+    <form method="dialog" class="modal-actions">
+      <button value="deny" class="ghost-btn" autofocus>Deny</button>
+      <button value="approve" class="accent-btn">Authorize</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;" />
+  <title>Aether Floating Companion</title>
+  <link rel="stylesheet" href="./floating.css" />
+</head>
+<body data-mode="orb" data-state="idle">
+  <!-- COLLAPSED FLOATING ORB VIEW (88x88 transparent window) -->
+  <div id="orb-view" class="orb-view">
+    <button type="button" id="orb-btn" class="orb-btn" title="Click to open Aether Companion · Drag to move · Right-click for quick menu" aria-label="Open Aether Floating Companion">
+      <span class="orb-halo" aria-hidden="true"></span>
+      <span class="orb-ring" aria-hidden="true"></span>
+      <span class="orb-core" aria-hidden="true">
+        <span class="orb-spark"></span>
+      </span>
+      <span id="orb-status-dot" class="orb-status-dot" aria-hidden="true"></span>
+      <span id="orb-mode-tag" class="orb-mode-tag">BG</span>
+    </button>
+  </div>
+
+  <!-- EXPANDED COMPACT POPOVER VIEW (Freefall-inspired + Aether Hologlass) -->
+  <section id="popover-view" class="popover-view" hidden aria-label="Aether Companion Popover">
+    <header class="pop-header">
+      <div class="pop-brand">
+        <span class="pop-flame" aria-hidden="true"></span>
+        <div class="pop-title-group">
+          <div class="pop-name-row">
+            <strong>Aether</strong>
+            <span id="pop-persona-badge" class="persona-chip">MIRA</span>
+          </div>
+          <div class="pop-status-line">
+            <span id="pop-status-dot" class="status-dot"></span>
+            <span id="pop-status-text">Waiting for you</span>
+          </div>
+        </div>
+      </div>
+      <div class="pop-head-actions">
+        <button type="button" id="pop-studio-btn" class="icon-pill-btn" title="Open Full 3D Hologram Studio">Studio</button>
+        <button type="button" id="pop-settings-btn" class="icon-btn" title="Open Settings &amp; Keys" aria-label="Settings">⚙</button>
+        <button type="button" id="pop-collapse-btn" class="icon-btn" title="Collapse to Floating Orb" aria-label="Collapse to Orb">—</button>
+      </div>
+    </header>
+
+    <form id="float-prompt-form" class="voice-input-shell">
+      <button type="button" id="float-mic-btn" class="mic-circle-btn" title="Start / Stop Hands-Free Voice">
+        <span class="mic-glyph" aria-hidden="true"></span>
+      </button>
+      <input id="float-input" type="text" autocomplete="off" placeholder="Ask Aether to do something..." aria-label="Ask Aether to do something" />
+      <button type="button" id="float-hotkey-btn" class="hotkey-cap" title="Global Talk Hotkey">^⇧Space</button>
+      <button type="submit" id="float-send-btn" class="send-cap" title="Run command" aria-label="Run command">↑</button>
+    </form>
+
+    <div class="mode-seg-wrap">
+      <div class="mode-seg" role="tablist" aria-label="Execution mode">
+        <button type="button" class="mode-seg-btn" data-pilot-mode="dry_run" role="tab" aria-selected="false">Dry-run</button>
+        <button type="button" class="mode-seg-btn active" data-pilot-mode="background" role="tab" aria-selected="true">Background</button>
+        <button type="button" class="mode-seg-btn" data-pilot-mode="drive" role="tab" aria-selected="false">Drive</button>
+      </div>
+      <p id="mode-desc" class="mode-desc">Works inside the target app. Your pointer stays put.</p>
+    </div>
+
+    <div class="target-lock-row">
+      <label for="float-target-select">Target</label>
+      <select id="float-target-select" aria-label="Target application lock">
+        <option value="">Auto · Active Window</option>
+      </select>
+      <button type="button" id="float-target-refresh" class="mini-icon-btn" title="Refresh open windows">↻</button>
+    </div>
+
+    <!-- Inline 30s Approval Confirmation Pill -->
+    <div id="confirm-pill" class="confirm-pill" hidden>
+      <div class="confirm-meta">
+        <span id="confirm-ring" class="confirm-ring">30s</span>
+        <div class="confirm-copy">
+          <strong id="confirm-title">Needs approval</strong>
+          <small id="confirm-detail"></small>
+        </div>
+      </div>
+      <div class="confirm-actions">
+        <button type="button" id="confirm-cancel-btn" class="btn-soft-cancel">Cancel</button>
+        <button type="button" id="confirm-now-btn" class="btn-soft-now">Now</button>
+      </div>
+    </div>
+
+    <!-- "Now" Live Timeline Section -->
+    <div id="now-section" class="now-section">
+      <div class="now-head">
+        <span class="now-kicker">Now</span>
+        <span id="clocks-strip" class="clocks-strip" hidden></span>
+      </div>
+      <div id="now-card" class="now-card">
+        <div class="now-card-top">
+          <strong id="now-task-title" class="now-task-title">Standing by for voice or prompt</strong>
+          <div class="now-controls">
+            <span id="now-elapsed" class="now-elapsed">0:00</span>
+            <button type="button" id="now-stop-btn" class="stop-pill-btn" hidden title="Stop running task (Esc×2)">
+              <span class="stop-sq" aria-hidden="true"></span>
+              <span>Stop</span>
+            </button>
+          </div>
+        </div>
+        <ul id="steps-list" class="steps-list"></ul>
+        <div id="float-last-reply" class="float-last-reply" hidden></div>
+      </div>
+    </div>
+
+    <footer class="pop-footer">
+      <div class="quick-chips">
+        <button type="button" class="qchip" data-drawer-tab="whatsapp">WhatsApp</button>
+        <button type="button" class="qchip" data-prompt="Check my latest unread Gmail emails and summarize them">Gmail</button>
+        <button type="button" class="qchip" data-drawer-tab="mirror">Mirror</button>
+        <button type="button" class="qchip" data-drawer-tab="pc">PC Deck</button>
+      </div>
+      <span id="float-kill-hint" class="kill-hint">Esc×2 stops</span>
+    </footer>
+  </section>
+
+  <script type="module" src="./floating.js"></script>
+</body>
+</html>

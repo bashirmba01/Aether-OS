@@ -1,0 +1,42 @@
+# =====================================================================
+# MBA JINN — Auto-Munshi FAQ (dukaan ke WhatsApp ke liye)
+# =====================================================================
+# Ye file aap khud edit kar sakte hain — code change ki zaroorat nahi.
+# Har FAQ me:
+#   triggers: wo lafz jin se ye jawab trigger ho (chhote harf me likhein)
+#   answer:   customer ko bheja jane wala jawab (Roman Urdu me)
+#
+# NOTE: Rate/stock ke asal numbers (sale, udhar) customers ko kabhi nahi
+# dikhaye jate — wo sirf malik (owner_number) ke liye hain.
+
+shop_name: "Meri Dukaan"
+
+greeting: "Assalam-o-Alaikum! Meri Dukaan me khush aamdeed. Rate, stock, timing ya order ke liye likhein."
+
+closed_message: "Dukaan is waqt band hai. Hamari timings subah 9 se raat 9 tak hain. Subah rabta karein, shukriya!"
+
+unknown_reply: "Samajh nahi aaya. Aap rate, stock, timing ya order ke baare me pooch sakte hain."
+
+no_answer: "Is ka jawab malik hi de sakta hai. Thori der me aap se rabta karte hain."
+
+faqs:
+  - triggers: ["timing", "time", "khulne", "band hone", "open", "close"]
+    answer: "Dukaan subah 9 baje se raat 9 baje tak khuli hai (hafta bhar)."
+
+  - triggers: ["address", "pata", "location", "kahan", "dukkan kahan"]
+    answer: "Hamara pata: [apna pata yahan likhein]."
+
+  - triggers: ["delivery", "home delivery", "ghar bhej"]
+    answer: "Ji, home delivery available hai. Order ke liye apna naam, pata aur saman likh kar bhejein."
+
+  - triggers: ["chawal", "rice", "bori", "kernel"]
+    answer: "Chawal ki mukhtalif aqsaam dastiyab hain. Rate ke liye cheez ka naam likhein, misal: 'super kernel rate'."
+
+  - triggers: ["atta", "flour", "gandum"]
+    answer: "Atta/gandum dastiyab hai. Rate ke liye 'atta rate' likhein."
+
+  - triggers: ["cheeni", "sugar"]
+    answer: "Cheeni dastiyab hai. Rate ke liye 'cheeni rate' likhein."
+
+  - triggers: ["ghee", "oil", "cooking oil"]
+    answer: "Ghee aur cooking oil dastiyab hai. Rate ke liye naam likhein, misal: 'ghee rate'."

@@ -1,0 +1,10 @@
+# Merge these safe defaults into your local config.yaml.
+# Do not put API keys, passwords, chat history, or personal profile data in this file.
+hands:
+  enabled: false
+  fail_closed_on_unknown_window: true
+  click_confidence: 0.8
+vision:
+  provider: ollama
+  allow_cloud_screen_capture: false
+  ollama_model: moondream

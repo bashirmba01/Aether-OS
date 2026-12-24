@@ -1,0 +1,51 @@
+# Root whitelist: ignore legacy folders, zips, logs, and root plaintext keys by default
+/*
+
+# Active project folders (relative paths preserved: aether_os -> ../mba-jinn-v10/mba-jinn-v10)
+!.gitignore
+!/aether_os/
+!/mba-jinn-v10/
+
+# Only track the active nested backend folder inside mba-jinn-v10/
+/mba-jinn-v10/*
+!/mba-jinn-v10/mba-jinn-v10/
+
+# Dependencies, virtualenvs, build outputs & screenshots
+node_modules/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+/aether_os/artifacts/
+
+# Runtime logs, caches, databases, accounts & media
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.mp3
+*.wav
+/mba-jinn-v10/mba-jinn-v10/data/
+/mba-jinn-v10/mba-jinn-v10/runs/
+/mba-jinn-v10/mba-jinn-v10/accounts/
+/mba-jinn-v10/mba-jinn-v10/whatsapp-bridge/.wwebjs_auth/
+/mba-jinn-v10/mba-jinn-v10/whatsapp-bridge/.wwebjs_cache/
+
+# Secrets, private keys, local configs & test licenses (keep config.safe.example.yaml)
+*.pem
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+*_key.json
+*secret*.json
+*token*.json
+*oauth*.json
+/mba-jinn-v10/mba-jinn-v10/config.yaml
+/mba-jinn-v10/mba-jinn-v10/config.json
+/mba-jinn-v10/mba-jinn-v10/test-license.txt
