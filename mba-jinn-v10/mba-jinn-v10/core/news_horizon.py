@@ -190,8 +190,11 @@ def parse_rss_atom(xml_text: str, source_name: str = "") -> list[dict[str, Any]]
                 link = href.strip()
                 break
         summary = re.sub(r"<[^>]+>", " ", ent.findtext("a:summary", "", ns) or ent.findtext("summary") or "").strip()[:240]
+        published = (ent.findtext("a:published", "", ns) or ent.findtext("a:updated", "", ns)
+                     or ent.findtext("published") or ent.findtext("updated") or "").strip()
         if title:
-            items.append({"source": source_name or "atom", "title": title, "url": link, "summary": summary, "votes": 0})
+            items.append({"source": source_name or "atom", "title": title, "url": link,
+                          "summary": summary, "published_at": published, "votes": 0})
     return items
 
 
@@ -211,6 +214,8 @@ def fetch_horizon_signals(domain: str = "ai-ml", *, limit: int = 8, timeout_s: f
                 r = requests.get(src["url"], timeout=timeout_s, headers={"User-Agent": "MBA-Horizon/1.0"})
                 if r.status_code == 200:
                     raw_items.extend(parse_rss_atom(r.text, source_name=sname))
+                else:
+                    errors.append(f"{sname}: HTTP {r.status_code}")
             elif stype == "reddit":
                 sub = src["subreddit"]
                 r = requests.get(
@@ -219,6 +224,8 @@ def fetch_horizon_signals(domain: str = "ai-ml", *, limit: int = 8, timeout_s: f
                     timeout=timeout_s,
                     headers={"User-Agent": "MBA-Horizon-Reader/1.0"},
                 )
+                if r.status_code != 200:
+                    errors.append(f"{sname}: HTTP {r.status_code}")
                 if r.status_code == 200:
                     for ch in r.json().get("data", {}).get("children", []):
                         d = ch.get("data") or {}
@@ -237,7 +244,9 @@ def fetch_horizon_signals(domain: str = "ai-ml", *, limit: int = 8, timeout_s: f
     deduped = deduplicate_items(raw_items)
     ranked = score_items(deduped, keywords=spec.get("keywords"))[: max(1, int(limit))]
     return {
-        "ok": True,
+        # Honest status: zero items (all sources down/blocked) is a failure,
+        # not a successful empty briefing.
+        "ok": bool(ranked),
         "domain": dkey,
         "domain_name": spec["name"],
         "fetched_raw": len(raw_items),
@@ -331,6 +340,8 @@ def search_live_news(
         r = requests.get(rss_url, timeout=timeout_s, headers={"User-Agent": "MBA-Horizon/1.0"})
         if r.status_code == 200:
             raw_items.extend(parse_rss_atom(r.text, source_name=f"Google News ({reg})"))
+        else:
+            errors.append(f"Google News RSS: HTTP {r.status_code}")
     except Exception as exc:
         errors.append(f"Google News RSS: {exc}")
 
@@ -338,7 +349,7 @@ def search_live_news(
     kws = [w for w in _tokens(q)]
     ranked = score_items(deduped, keywords=kws)[:lim]
     return {
-        "ok": True,
+        "ok": bool(ranked),
         "query": q,
         "region": reg,
         "language": lang,
