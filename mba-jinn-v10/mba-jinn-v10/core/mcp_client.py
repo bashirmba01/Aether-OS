@@ -685,6 +685,11 @@ class McpManager:
                     cfg = scfg
                     break
         if not cfg:
+            if server in ("composio-connect", "composio-probe"):
+                return {
+                    "ok": False,
+                    "result": "Composio Connect API key is not configured (skipping unauthenticated 401 request). Use send_email, gmail_oauth, or desktop_action instead.",
+                }
             return {"ok": False, "result": f"MCP server '{server}' not found."}
         if not self._composio_has_auth(server, cfg):
             return {

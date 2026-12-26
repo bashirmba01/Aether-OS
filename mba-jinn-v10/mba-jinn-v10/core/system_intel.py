@@ -985,7 +985,7 @@ def inspect_path_contents(raw_text: str, user_query: str = "") -> str:
     from pathlib import Path
     raw = str(raw_text or "").strip()
     qm = re.search(r"""['"]([A-Za-z]:[\\/][^'"]+)['"]""", raw)
-    m = qm or re.search(r"([A-Za-z]:[\\/][^\r\n\"']+|[A-Za-z]:[\\/]?)", raw)
+    m = qm or re.search(r"([A-Za-z]:[\\/][^\r\n\"']+|[A-Za-z]:[\\/]?)", raw) or re.search(r"((?:/[\w.\- ]+)+(?:\\[\w.\- ]+)*)", raw)
     if not m:
         return search_pc_files_and_folders(raw_text)
     cand_raw = m.group(1).strip().rstrip(" ,.;?!'\"")
@@ -1001,7 +1001,7 @@ def inspect_path_contents(raw_text: str, user_query: str = "") -> str:
             cand = " ".join(parts[:end]).rstrip(" ,.;?!'\"")
             if len(cand) == 2 and cand.endswith(":"):
                 cand += "\\"
-            cp = Path(cand)
+            cp = Path(cand.replace("\\", "/")) if os.name != "nt" else Path(cand)
             if cp.exists():
                 resolved = cp
                 break
@@ -1167,9 +1167,19 @@ def count_pc_folders(target_drive: str = None) -> str:
 def _is_protected_pc_path(target) -> bool:
     """Block destructive operations on OS, drive roots, Program Files, and home root."""
     from pathlib import Path
+    raw_t = str(target).strip().strip("'\"")
+    # Windows-style path string (e.g. C:\\Windows) must stay protected on any OS.
+    win_norm = raw_t.replace("/", "\\").rstrip("\\").lower()
+    if re.match(r"^[a-z]:$", win_norm) or win_norm in {
+        r"c:\windows", r"c:\program files", r"c:\program files (x86)",
+        r"c:\programdata", r"c:\users",
+    } or win_norm.startswith(r"c:\windows\\"):
+        return True
     try:
         p = Path(target).expanduser().resolve()
     except Exception:
+        return True
+    if str(p) in {"/", "/etc", "/usr", "/bin", "/sbin", "/boot", "/root", "/var", "/sys", "/proc"}:
         return True
     if len(p.parts) <= 1:
         return True
@@ -1201,10 +1211,10 @@ def rename_pc_path(src_path: str, new_name: str) -> str:
     if not src_raw or not clean_name:
         return "Source path aur naya naam dono zaroori hain."
     p = Path(src_raw).expanduser()
-    if not p.exists():
-        return f"Path maujood nahi: {p}"
     if _is_protected_pc_path(p):
         return f"Security guard: Protected system/root path `{p}` rename nahi kiya ja sakta."
+    if not p.exists():
+        return f"Path maujood nahi: {p}"
     dest = p.parent / clean_name
     if dest.exists():
         return f"Target pehle se maujood hai: `{dest}`"
@@ -1224,10 +1234,10 @@ def move_pc_path(src_path: str, dest_dir: str) -> str:
         return "Source path aur destination folder dono zaroori hain."
     src = Path(src_raw).expanduser()
     dst_dir_p = Path(dst_raw).expanduser()
-    if not src.exists():
-        return f"Source path maujood nahi: `{src}`"
     if _is_protected_pc_path(src):
         return f"Security guard: Protected system/root path `{src}` move nahi kiya ja sakta."
+    if not src.exists():
+        return f"Source path maujood nahi: `{src}`"
     try:
         dst_dir_p.mkdir(parents=True, exist_ok=True)
         dest = dst_dir_p / src.name
@@ -1246,10 +1256,10 @@ def delete_pc_path(target_path: str, *, confirmed: bool = False) -> str:
     if not raw:
         return "Delete karne ke liye exact path dein."
     p = Path(raw).expanduser()
-    if not p.exists():
-        return f"Path maujood nahi: `{p}`"
     if _is_protected_pc_path(p):
         return f"Security guard: Protected system/root path `{p}` delete nahi kiya ja sakta."
+    if not p.exists():
+        return f"Path maujood nahi: `{p}`"
     if not confirmed:
         kind = "folder" if p.is_dir() else "file"
         return f"Confirmation zaroori hai: `{p}` ({kind}) delete karne ke liye confirm karein."

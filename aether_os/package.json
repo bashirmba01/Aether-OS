@@ -4,6 +4,10 @@
   "description": "Aether OS — Volumetric 3D Holographic AI Workstation & Full PC Control Plane",
   "main": "electron/main.js",
   "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/*.test.js",

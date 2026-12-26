@@ -3,6 +3,10 @@
 
 # Active project folders (relative paths preserved: aether_os -> ../mba-jinn-v10/mba-jinn-v10)
 !.gitignore
+!README.md
+!CHANGELOG.md
+!LICENSE
+!/.github/
 !/aether_os/
 !/mba-jinn-v10/
 
@@ -42,6 +46,7 @@ build/
 *.p12
 .env
 .env.*
+!.env.example
 *_key.json
 *secret*.json
 *token*.json

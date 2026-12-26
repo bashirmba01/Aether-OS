@@ -67,7 +67,8 @@ class TestComputerUseAgent(unittest.TestCase):
         with mock.patch.dict(os.environ, {
             "STONIC_COMPUTER_API_URL": "https://local-test.invalid/v1",
             "STONIC_COMPUTER_API_KEY": "unit-test-only",
-        }), mock.patch.object(skill.subprocess, "Popen", return_value=fake) as popen:
+        }), mock.patch.object(skill, "_resolve_runner", return_value=("/tmp", "/tmp/runner.py", True)), \
+                mock.patch.object(skill.subprocess, "Popen", return_value=fake) as popen:
             skill._run_agent_s_task("open Notepad", max_steps=1)
             result = skill._run_agent_s_task("open Notepad", max_steps=1, confirmed=True)
 

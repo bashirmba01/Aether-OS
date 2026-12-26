@@ -452,7 +452,9 @@ class ObscuraDualEngineIntegrationTests(unittest.TestCase):
     def test_ssrf_guard_and_binary_discovery(self):
         from core import obscura_browser as ob
 
-        ok_pub, norm_pub = ob.validate_public_url("example.com/blog")
+        public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        with patch.object(ob.socket, "getaddrinfo", return_value=public_dns):
+            ok_pub, norm_pub = ob.validate_public_url("example.com/blog")
         self.assertTrue(ok_pub)
         self.assertEqual(norm_pub, "https://example.com/blog")
 
@@ -484,7 +486,9 @@ class ObscuraDualEngineIntegrationTests(unittest.TestCase):
         from core import obscura_browser as ob
 
         fake_run_fetch = SimpleNamespace(returncode=0, stdout="# Example Heading\nBody text", stderr="")
-        with patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
+        public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        with patch.object(ob.socket, "getaddrinfo", return_value=public_dns), \
+             patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
              patch.object(ob.subprocess, "run", return_value=fake_run_fetch) as mock_run:
             res = ob.fetch_page("https://example.com", dump="markdown", timeout_s=15)
             self.assertTrue(res["ok"])
@@ -497,7 +501,8 @@ class ObscuraDualEngineIntegrationTests(unittest.TestCase):
 
         fake_ndjson = '{"url":"https://example.com","title":"Ex"}\n{"url":"https://iana.org","title":"IANA"}\n'
         fake_run_scrape = SimpleNamespace(returncode=0, stdout=fake_ndjson, stderr="")
-        with patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
+        with patch.object(ob.socket, "getaddrinfo", return_value=public_dns), \
+             patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
              patch.object(ob.subprocess, "run", return_value=fake_run_scrape) as mock_scrape:
             sres = ob.scrape_many(["https://example.com", "http://127.0.0.1:8080", "https://iana.org"], concurrency=99)
             self.assertTrue(sres["ok"])
@@ -511,7 +516,8 @@ class ObscuraDualEngineIntegrationTests(unittest.TestCase):
 
         # Also verify {"total_urls": 2, "results": [...]} envelope unwrapping (real Obscura CLI schema)
         envelope_json = '{"total_urls":2,"concurrency":2,"results":[{"url":"https://a.com","title":"A"},{"url":"https://b.com","title":"B"}]}'
-        with patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
+        with patch.object(ob.socket, "getaddrinfo", return_value=public_dns), \
+             patch.object(ob, "find_obscura_binary", return_value="C:/bin/obscura.exe"), \
              patch.object(ob.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=envelope_json, stderr="")):
             env_res = ob.scrape_many(["https://a.com", "https://b.com"], concurrency=2)
             self.assertEqual(env_res["count"], 2)
@@ -1049,7 +1055,7 @@ class RuntimeLogFixRegressionTests(unittest.TestCase):
             r_apex = agent_api.ask_agent("hy")
             self.assertIn("APEX", r_apex)
 
-        with patch.object(
+        with patch.object(wa_mod.sys, "platform", "win32"), patch.object(
             desktop_skills,
             "_run_ps",
             return_value=(0, '{"ok":true,"in_call":true,"incoming":false,"muted":false,"titles":["WhatsApp Call"],"buttons":["End call"]}', ""),
@@ -1058,7 +1064,7 @@ class RuntimeLogFixRegressionTests(unittest.TestCase):
             self.assertTrue(st["ok"])
             self.assertTrue(st["in_call"])
 
-        with patch.object(desktop_skills, "_run_ps", return_value=(0, "END_CALL:True|End call", "")):
+        with patch.object(wa_mod.sys, "platform", "win32"), patch.object(desktop_skills, "_run_ps", return_value=(0, "END_CALL:True|End call", "")):
             end_st = wa_mod.whatsapp_end_call()
             self.assertTrue(end_st["ok"])
             self.assertTrue(end_st["ended"])

@@ -43,7 +43,13 @@ test('WakeWordService cleanly starts, pauses for live voice, resumes, and disabl
     children.push(child);
     return child;
   };
-  const svc = new WakeWordService({ onEvent: (e) => events.push(e), spawnFn: spawnMock });
+  // Wake worker is Windows System.Speech only; inject platform so the
+  // lifecycle is testable on any OS with the mock spawner.
+  const unsupported = new WakeWordService({ onEvent: () => {}, spawnFn: spawnMock, platform: 'linux' });
+  assert.equal(unsupported.enable().armed, false);
+  assert.equal(children.length, 0);
+
+  const svc = new WakeWordService({ onEvent: (e) => events.push(e), spawnFn: spawnMock, platform: 'win32' });
   const st = svc.enable();
   assert.equal(st.armed, true);
   assert.equal(children.length, 1);
