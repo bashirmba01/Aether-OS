@@ -335,6 +335,10 @@ class ProcessSupervisor:
         kwargs: dict[str, Any] = {}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        else:
+            # Own process group so kill() can terminate the whole tree,
+            # not just the shell (children previously survived cancel).
+            kwargs["start_new_session"] = True
         proc = subprocess.Popen(
             cmd,
             shell=True,
@@ -361,6 +365,10 @@ class ProcessSupervisor:
             "lines": [],
         }
         with self._lock:
+            finished = [k for k, e in self._procs.items()
+                        if e.get("returncode") is not None]
+            for k in finished[:-50]:
+                self._procs.pop(k, None)
             self._procs[proc_id] = entry
 
         def _reader() -> None:
@@ -453,8 +461,18 @@ class ProcessSupervisor:
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
                     )
                 else:
-                    proc.terminate()
-                    proc.wait(timeout=3)
+                    import signal as _signal
+                    try:
+                        os.killpg(os.getpgid(proc.pid), _signal.SIGTERM)
+                    except Exception:
+                        proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        try:
+                            os.killpg(os.getpgid(proc.pid), _signal.SIGKILL)
+                        except Exception:
+                            proc.kill()
             except Exception:
                 try:
                     proc.kill()

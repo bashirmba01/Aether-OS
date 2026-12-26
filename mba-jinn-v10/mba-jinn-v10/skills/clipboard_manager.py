@@ -2,6 +2,7 @@
 """Windows clipboard reader, cleaner, and inspector."""
 
 import ctypes
+import os
 
 SKILL_META = {
     "name": "clipboard_manager",
@@ -19,6 +20,12 @@ SKILL_META = {
 CF_UNICODETEXT = 13
 
 def _get_clipboard_text():
+    if os.name != "nt":
+        from core import desktop_skills as _ds
+        res = _ds.get_clipboard()
+        if not res.get("ok"):
+            raise RuntimeError(res.get("result") or "Clipboard unavailable.")
+        return res.get("text") or ""
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
     
@@ -39,6 +46,9 @@ def _get_clipboard_text():
         user32.CloseClipboard()
 
 def _set_clipboard_text(text):
+    if os.name != "nt":
+        from core import desktop_skills as _ds
+        return bool(_ds.set_clipboard(text).get("ok"))
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
     
@@ -71,9 +81,12 @@ def _run(args=None):
         if not new_text:
             return "Set karne ke liye text provide karein."
         ok = _set_clipboard_text(new_text)
-        return "✅ Clipboard text set successfully." if ok else "Clipboard set nahi ho saka."
+        return "✅ Clipboard text set successfully." if ok else "Clipboard set nahi ho saka (Linux par wl-clipboard/xclip chahiye)."
         
-    current = _get_clipboard_text()
+    try:
+        current = _get_clipboard_text()
+    except RuntimeError as exc:
+        return f"📋 {exc}"
     if not current:
         return "📋 Clipboard is currently empty (koi text copy nahi hai)."
         

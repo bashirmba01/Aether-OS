@@ -15,7 +15,9 @@ import requests
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 POSTED_HISTORY_PATH = BASE_DIR / "data" / "posted_history.json"
-DEFAULT_DOWNLOADS_DIR = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro" / "agent_media"
+_APPDATA_ROOT = (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn")
+DEFAULT_DOWNLOADS_DIR = _APPDATA_ROOT / "MBACopilotPro" / "agent_media"
 MEDIA_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif"}
 MAX_DOWNLOAD_BYTES = 600 * 1024 * 1024  # 600 MB safety cap
 _LOCK = threading.Lock()

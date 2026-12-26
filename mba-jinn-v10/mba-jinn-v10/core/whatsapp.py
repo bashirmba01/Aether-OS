@@ -68,12 +68,18 @@ class WhatsAppClient:
             raise ValueError('"to" must be a non-empty phone number or JID.')
         if not message:
             raise ValueError('"message" must be a non-empty string.')
-        resp = requests.post(
-            f"{self.base_url}/send",
-            json={"to": chat_id, "message": message},
-            timeout=30,
-        )
-        resp.raise_for_status()
+        try:
+            resp = requests.post(
+                f"{self.base_url}/send",
+                json={"to": chat_id, "message": message},
+                timeout=30,
+            )
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"WhatsApp bridge send failed ({self.base_url}): {exc}. "
+                "Message was NOT sent."
+            ) from exc
         return resp.json()
 
 

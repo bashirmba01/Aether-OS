@@ -1145,7 +1145,7 @@ class RuntimeLogFixRegressionTests(unittest.TestCase):
                 bs = switch_brain.get_all_brain_settings()
         self.assertEqual(bs["active_provider"], "gemini")
         self.assertTrue(bs["providers"]["gemini"]["configured"])
-        self.assertEqual(bs["providers"]["gemini"]["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(bs["providers"]["gemini"]["model"], "gemini-3.8-flash")
 
         # Skill/agency/obscura/backup tasks must NOT be swallowed by _pure_chat fast-reply shortcut
         with patch.object(agent_api, "_ask_agent_inner", return_value=""), \

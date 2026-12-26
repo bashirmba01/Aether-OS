@@ -21,6 +21,11 @@ from typing import Any
 _CWD_MARK = "__MBA_CWD__"
 _SESSION_CWDS: dict[str, str] = {}
 _CWD_LOCK = threading.Lock()
+
+
+def _is_confirmed(value: Any) -> bool:
+    from core.policy import is_confirmed
+    return is_confirmed(value)
 _APPS_CACHE: tuple[float, list[dict[str, str]]] | None = None
 
 _WIN_USER32_PRELUDE = r"""
@@ -255,6 +260,9 @@ _PS_AST_RUNNER = (
 
 def _run_ps(script: str, timeout_s: float = 20.0) -> tuple[int, str, str]:
     """Run PowerShell script via env-var + AST parser + Out-Default so quotes & GUI children don't hang."""
+    if os.name != "nt":
+        return 1, "", ("Windows-only feature: PowerShell/UIA desktop control is not "
+                       "available on this Linux machine.")
     try:
         env = dict(os.environ)
         env["MBA_OS_EXEC_SCRIPT"] = str(script or "")
@@ -744,7 +752,37 @@ def set_brightness(level: int) -> dict[str, Any]:
     return {"ok": False, "verified": False, "result": f"Brightness failed: {err or out}"}
 
 
+def _linux_clipboard_cmds() -> tuple[list[str] | None, list[str] | None]:
+    """(get_cmd, set_cmd) for wl-clipboard / xclip / xsel, else (None, None)."""
+    import shutil
+    if shutil.which("wl-paste") and shutil.which("wl-copy"):
+        return ["wl-paste", "--no-newline"], ["wl-copy"]
+    if shutil.which("xclip"):
+        return (["xclip", "-selection", "clipboard", "-o"],
+                ["xclip", "-selection", "clipboard", "-i"])
+    if shutil.which("xsel"):
+        return ["xsel", "--clipboard", "--output"], ["xsel", "--clipboard", "--input"]
+    if shutil.which("pbpaste") and shutil.which("pbcopy"):
+        return ["pbpaste"], ["pbcopy"]
+    return None, None
+
+
 def get_clipboard() -> dict[str, Any]:
+    if os.name != "nt":
+        get_cmd, _ = _linux_clipboard_cmds()
+        if get_cmd:
+          try:
+              proc = subprocess.run(get_cmd, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=8)
+              if proc.returncode != 0:
+                  return {"ok": False, "verified": False, "text": "",
+                          "result": f"Clipboard read failed: {(proc.stderr or '').strip()[:200]}"}
+              txt = proc.stdout
+              return {"ok": True, "verified": True, "text": txt, "preview": txt[:300],
+                      "result": f"Clipboard ({len(txt)} chars):\n{txt[:1200]}" if txt else "Clipboard abhi khali hai."}
+          except Exception as exc:
+              return {"ok": False, "verified": False, "text": "",
+                      "result": f"Clipboard read failed: {exc}"}
     ps = "$txt = Get-Clipboard -Raw -ErrorAction SilentlyContinue; @{ ok=$true; text=if($txt){[string]$txt}else{''} } | ConvertTo-Json -Compress"
     rc, out, err = _run_ps(ps, timeout_s=8.0)
     if rc == 0 and out:
@@ -755,11 +793,29 @@ def get_clipboard() -> dict[str, Any]:
                     "result": f"Clipboard ({len(txt)} chars):\n{txt[:1200]}" if txt else "Clipboard abhi khali hai."}
         except Exception:
             pass
-    return {"ok": False, "verified": False, "text": "", "result": f"Clipboard read failed: {err or out}"}
+    hint = (" Install wl-clipboard (Wayland) or xclip/xsel (X11)."
+            if os.name != "nt" else "")
+    return {"ok": False, "verified": False, "text": "",
+            "result": f"Clipboard read failed: {err or out}.{hint}"}
 
 
 def set_clipboard(text: str) -> dict[str, Any]:
     val = str(text or "")
+    if os.name != "nt":
+        _, set_cmd = _linux_clipboard_cmds()
+        if set_cmd:
+          try:
+              proc = subprocess.run(set_cmd, input=val, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=8)
+              if proc.returncode != 0:
+                  return {"ok": False, "verified": False,
+                          "result": f"Clipboard copy failed: {(proc.stderr or '').strip()[:200]}"}
+              back = get_clipboard()
+              verified = bool(back.get("ok")) and back.get("text") == val
+              return {"ok": True, "verified": verified, "len": len(val),
+                      "result": f"Clipboard mein copy ho gaya ({len(val)} chars)."}
+          except Exception as exc:
+              return {"ok": False, "verified": False, "result": f"Clipboard copy failed: {exc}"}
     ps = f"Set-Clipboard -Value {_ps_quote(val)}; $check = Get-Clipboard -Raw -ErrorAction SilentlyContinue; @{{ ok=($check -eq {_ps_quote(val)}); len=([string]$check).Length }} | ConvertTo-Json -Compress"
     rc, out, err = _run_ps(ps, timeout_s=8.0)
     if rc == 0 and out:
@@ -859,8 +915,76 @@ def pc_power_action(action: str, *, confirmed: bool = False) -> dict[str, Any]:
     return {"ok": False, "verified": False, "result": "Power actions sirf Windows par supported hain."}
 
 
+def _linux_telemetry() -> dict[str, Any]:
+    """Real Linux telemetry from /proc + statvfs (no fake zeros)."""
+    import shutil
+    ram_total_gb = ram_used_gb = 0.0
+    ram_pct = 0
+    try:
+        info = {}
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    info[parts[0]] = int(parts[1].split()[0])  # kB
+        total_kb = info.get("MemTotal", 0)
+        avail_kb = info.get("MemAvailable", info.get("MemFree", 0))
+        if total_kb:
+            ram_total_gb = round(total_kb / (1024 ** 2), 1)
+            ram_used_gb = round((total_kb - avail_kb) / (1024 ** 2), 1)
+            ram_pct = int(round((total_kb - avail_kb) * 100 / total_kb))
+    except Exception:
+        pass
+    uptime_sec = 0
+    try:
+        with open("/proc/uptime", encoding="utf-8") as fh:
+            uptime_sec = int(float(fh.read().split()[0]))
+    except Exception:
+        pass
+    disks = []
+    try:
+        tot, used, free = shutil.disk_usage("/")
+        disks.append({"drive": "/", "total_gb": round(tot / (1024 ** 3), 1),
+                      "free_gb": round(free / (1024 ** 3), 1),
+                      "used_pct": int(round(used * 100 / tot)) if tot else 0})
+    except Exception:
+        pass
+    battery = None
+    try:
+        import glob
+        for cap_path in sorted(glob.glob("/sys/class/power_supply/BAT*/capacity")):
+            with open(cap_path, encoding="utf-8") as fh:
+                pct = int(fh.read().strip())
+            status = ""
+            try:
+                with open(cap_path.replace("capacity", "status"), encoding="utf-8") as fh:
+                    status = fh.read().strip()
+            except Exception:
+                pass
+            battery = {"percent": pct, "charging": status.lower() == "charging"}
+            break
+    except Exception:
+        pass
+    load = None
+    try:
+        load = round(os.getloadavg()[0], 2)
+    except Exception:
+        pass
+    return {
+        "ok": True, "platform": sys.platform,
+        "cpu_percent": None, "cpu_cores": os.cpu_count() or 1, "load_avg_1m": load,
+        "ram_used_gb": ram_used_gb, "ram_total_gb": ram_total_gb,
+        "ram_percent": ram_pct, "uptime_seconds": uptime_sec,
+        "disks": disks, "battery": battery, "volume": None, "muted": False,
+        "brightness": None, "clipboard_preview": "", "active_window": None,
+        "windows": [], "ts": int(time.time() * 1000),
+    }
+
+
 def get_system_telemetry() -> dict[str, Any]:
     """Return fast unified live OS telemetry (CPU, RAM, disks, battery, audio, brightness, uptime, active windows)."""
+    if os.name != "nt":
+        return _linux_telemetry()
     import ctypes
     import shutil
 
@@ -1052,14 +1176,56 @@ def _run_cmd_fallback(command: str, cwd: str, timeout_s: float) -> tuple[int, st
         return 1, "", str(exc)
 
 
+def _shell_exec_posix(cmd: str, session_id: str, cwd: str, secs: int) -> dict[str, Any]:
+    """Linux/macOS shell session: /bin/sh with `cd` persisted across calls."""
+    import shlex
+    wrapped = f"{cmd}\n__mba_rc=$?\nprintf '\\n{_CWD_MARK}%s\\n' \"$PWD\"\nexit $__mba_rc"
+    try:
+        proc = subprocess.run(
+            ["/bin/sh", "-c", wrapped],
+            cwd=cwd if os.path.isdir(cwd) else str(Path.home()),
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=secs,
+        )
+        rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr.strip()
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "verified": False, "cwd": cwd,
+                "result": f"Command timed out after {secs}s."}
+    except Exception as exc:
+        return {"ok": False, "verified": False, "cwd": cwd, "result": str(exc)}
+    idx = stdout.rfind(_CWD_MARK)
+    if idx >= 0:
+        reported = stdout[idx + len(_CWD_MARK):].splitlines()[0].strip() if stdout[idx + len(_CWD_MARK):].splitlines() else ""
+        if reported and os.path.isdir(reported):
+            with _CWD_LOCK:
+                _SESSION_CWDS[session_id] = reported
+                cwd = reported
+        stdout = stdout[:idx].rstrip("\n")
+    out_text = stdout[:5000]
+    if rc == 0:
+        return {"ok": True, "verified": True, "cwd": cwd,
+                "result": out_text or f"(ok in {cwd})"}
+    return {"ok": False, "verified": False, "cwd": cwd,
+            "result": stderr[:1500] or out_text or f"Exited with code {rc}"}
+
+
 def shell_exec_session(command: str, session_id: str = "default", timeout_seconds: int = 60) -> dict[str, Any]:
-    """Run PowerShell command while preserving working directory (`cd`) across calls."""
+    """Run a shell command preserving working directory (`cd`) across calls.
+
+    Windows: PowerShell. Linux/macOS: /bin/sh (previously this always
+    failed with "[Errno 2] No such file or directory: 'powershell'").
+    """
     cmd = str(command or "").strip()
     if not cmd:
         return {"ok": False, "verified": False, "result": "command is required."}
-    secs = max(5, min(240, int(timeout_seconds or 60)))
+    try:
+        secs = max(1, min(240, int(timeout_seconds or 60)))
+    except (TypeError, ValueError):
+        secs = 60
     with _CWD_LOCK:
         cwd = _SESSION_CWDS.get(session_id) or str(Path.home())
+    if os.name != "nt":
+        return _shell_exec_posix(cmd, session_id, cwd, secs)
 
     wrapped = "\n".join([
         f"Set-Location -LiteralPath {_ps_quote(cwd)} -ErrorAction SilentlyContinue",
@@ -1091,6 +1257,10 @@ def shell_exec_session(command: str, session_id: str = "default", timeout_second
 
 def list_windows() -> dict[str, Any]:
     """List currently open visible desktop windows with HWND, PID, process name, title, and foreground status."""
+    if os.name != "nt":
+        return {"ok": False, "verified": False, "windows": [],
+                "result": "list_windows is Windows-only (Win32 window enumeration); "
+                          "not available on this Linux machine."}
     ps = f"""{_WIN_USER32_PRELUDE}
 $fg = [long][MbaWin]::GetForegroundWindow()
 $procs = @{{}}
@@ -2365,7 +2535,7 @@ def desktop_action(args: dict[str, Any]) -> dict[str, Any]:
             str(args.get("to") or args.get("recipient_email") or args.get("target") or ""),
             str(args.get("subject") or "Message"),
             str(args.get("body") or args.get("text") or ""),
-            auto_send=bool(args.get("confirmed") or args.get("auto_send")),
+            auto_send=_is_confirmed(args.get("confirmed")) or _is_confirmed(args.get("auto_send")),
         )
     if action in ("gmail_inbox", "gmail_read"):
         return gmail_desktop_read_inbox(str(args.get("query") or args.get("target") or ""))
@@ -2421,7 +2591,7 @@ def desktop_action(args: dict[str, Any]) -> dict[str, Any]:
     if action == "window_state":
         return window_state(str(args.get("app") or args.get("target") or ""), str(args.get("state") or "restore"))
     if action == "pc_power":
-        return pc_power_action(str(args.get("power_action") or args.get("target") or "lock"), confirmed=bool(args.get("confirmed")))
+        return pc_power_action(str(args.get("power_action") or args.get("target") or "lock"), confirmed=_is_confirmed(args.get("confirmed")))
     if action in ("system_telemetry", "get_system_telemetry"):
         return get_system_telemetry()
     if action == "locate_file":
@@ -2444,7 +2614,7 @@ def desktop_action(args: dict[str, Any]) -> dict[str, Any]:
         to_v = str(args.get("to") or args.get("recipient_email") or args.get("target") or "").strip()
         subj_v = str(args.get("subject") or "Message").strip()
         body_v = str(args.get("body") or args.get("message") or args.get("text") or "").strip()
-        auto_send = bool(args.get("confirmed", True))
+        auto_send = _is_confirmed(args.get("confirmed"))
         if auto_send:
             try:
                 from core import gmail_oauth
@@ -2493,15 +2663,22 @@ def _handle_pc_process(args: dict[str, Any]) -> dict[str, Any]:
     """Manage background processes via Hermes-style ProcessSupervisor."""
     from core.harness import get_process_supervisor
     sup = get_process_supervisor()
-    op = str((args or {}).get("op") or (args or {}).get("subaction") or "list").strip().lower()
+    args = args if isinstance(args, dict) else {}
+    op = str(args.get("op") or args.get("subaction") or "list").strip().lower()
+    def _int(v, default):
+        try: return int(v)
+        except (TypeError, ValueError): return default
+    def _float(v, default):
+        try: return float(v)
+        except (TypeError, ValueError): return default
     if op == "start":
         res = sup.start(str(args.get("command") or ""), cwd=str(args.get("cwd") or "."), label=str(args.get("label") or ""))
         return {"ok": bool(res.get("ok")), "verified": bool(res.get("ok")), **res, "result": json.dumps(res, ensure_ascii=False)}
     if op == "poll":
-        res = sup.poll(str(args.get("proc_id") or args.get("id") or ""), tail=int(args.get("tail") or 40))
+        res = sup.poll(str(args.get("proc_id") or args.get("id") or ""), tail=_int(args.get("tail"), 40))
         return {"ok": bool(res.get("ok")), "verified": True, **res, "result": json.dumps(res, ensure_ascii=False)}
     if op == "wait":
-        res = sup.wait(str(args.get("proc_id") or args.get("id") or ""), timeout_s=float(args.get("timeout_seconds") or 15.0))
+        res = sup.wait(str(args.get("proc_id") or args.get("id") or ""), timeout_s=_float(args.get("timeout_seconds"), 15.0))
         return {"ok": bool(res.get("ok")), "verified": True, **res, "result": json.dumps(res, ensure_ascii=False)}
     if op == "stdin":
         res = sup.write_stdin(str(args.get("proc_id") or args.get("id") or ""), str(args.get("data") or args.get("text") or ""))
@@ -2509,6 +2686,9 @@ def _handle_pc_process(args: dict[str, Any]) -> dict[str, Any]:
     if op == "kill":
         res = sup.kill(str(args.get("proc_id") or args.get("id") or ""))
         return {"ok": bool(res.get("ok")), "verified": True, **res, "result": json.dumps(res, ensure_ascii=False)}
+    if op != "list":
+        return {"ok": False, "verified": False,
+                "result": f"Unknown pc_process op '{op}'. Use start|poll|wait|stdin|kill|list."}
     procs = sup.list_processes()
     return {"ok": True, "verified": True, "processes": procs, "result": json.dumps(procs, ensure_ascii=False)}
 
@@ -2583,6 +2763,6 @@ def dispatch(name: str, args: dict[str, Any] | None = None, *, session_id: str =
         return shell_exec_session(
             str(a.get("command") or ""),
             session_id=session_id,
-            timeout_seconds=int(a.get("timeout_seconds") or 60),
+            timeout_seconds=a.get("timeout_seconds") or 60,
         )
     return {"ok": False, "result": f"Unknown desktop skill tool: {name}"}

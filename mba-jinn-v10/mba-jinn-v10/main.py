@@ -298,25 +298,30 @@ def _make_registry(ctx: dict, user_text: str = "", *, task_id: str | None = None
                     "needs_confirmation": False,
                 }
             if verdict["level"] == "ask":
-                if task_id:
-                    mgr = policy_mod.get_pilot_manager()
-                    # In HUD task mode, ask user directly on HUD if active; if approved, pass confirmed=True for write tools.
-                    if mgr.hud_active():
-                        approved, code = mgr.request_approval(task_id, name, verdict["reason"], verdict.get("detail", ""))
-                        if not approved:
-                            return {
-                                "ok": False,
-                                "result": f"{code}: User did not approve '{name}' ({verdict['reason']}). Do not try another way.",
-                                "needs_confirmation": False,
-                            }
-                        if name in conn_mod.TOOL_NAMES:
-                            args["confirmed"] = True
+                # FAIL-CLOSED: an "ask" verdict must actually block unless a
+                # human approved via HUD or the interactive prompt. Connected
+                # -app tools are the one exception: they carry their own
+                # preview gate (nothing executes unconfirmed), so they may
+                # proceed to render that preview. Previously a task with no
+                # active HUD fell through and EXECUTED the dangerous tool.
+                approved_by_human = False
+                mgr = policy_mod.get_pilot_manager()
+                if task_id and mgr.hud_active():
+                    approved, code = mgr.request_approval(task_id, name, verdict["reason"], verdict.get("detail", ""))
+                    if not approved:
+                        return {
+                            "ok": False,
+                            "result": f"{code}: User did not approve '{name}' ({verdict['reason']}). Do not try another way.",
+                            "needs_confirmation": False,
+                        }
+                    approved_by_human = True
                 elif ctx.get("interactive"):
                     answer = input(f"'{name}' ({verdict['reason']}) — allow? (y/n): ").strip().lower()
                     if answer not in ("y", "yes"):
                         return {"ok": False, "result": "APPROVAL_DENIED: Cancelled by user.", "needs_confirmation": False}
-                    if name in conn_mod.TOOL_NAMES:
-                        args["confirmed"] = True
+                    approved_by_human = True
+                if approved_by_human:
+                    args["confirmed"] = True
                 elif name not in conn_mod.TOOL_NAMES:
                     return {
                         "ok": False,
@@ -324,7 +329,7 @@ def _make_registry(ctx: dict, user_text: str = "", *, task_id: str | None = None
                         "needs_confirmation": True,
                     }
 
-            if name in ("desktop_action", "find_applications", "pc_exec_session"):
+            if name in ("desktop_action", "find_applications", "pc_exec_session", "pc_process"):
                 return desk_mod.dispatch(name, args, session_id=task_id or "default")
             if name in agents_mod.TOOL_NAMES:
                 return agents_mod.dispatch(name, args, config=ctx.get("config"), mem=ctx.get("memory"))
@@ -380,8 +385,9 @@ def _make_registry(ctx: dict, user_text: str = "", *, task_id: str | None = None
                     progress_cb=lambda s, m: print(f"[video] {s}: {m}"))
             skills = ctx.get("skills") or {}
             if name in skills:
-                return {"ok": True,
-                        "result": _skill_call(name, args, ctx),
+                skill_res = _skill_call(name, args, ctx)
+                return {"ok": not skill_res.startswith(f"Skill '{name}' failed:"),
+                        "result": skill_res,
                         "needs_confirmation": False}
             # Direct fallback to MCP tool name without prefix if model dropped "mcp__"
             mcp_res = mcp_mgr.call_tool("", name, args)

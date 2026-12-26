@@ -42,7 +42,7 @@ Shell: `cd aether_os && npm ci && npm start` (Windows recommended for DPAPI/desk
 ## Tests & benchmark
 
 ```bash
-cd mba-jinn-v10/mba-jinn-v10 && python -m pytest tests/ -q   # 694 tests
+cd mba-jinn-v10/mba-jinn-v10 && python -m pytest tests/ -q   # 776 tests
 cd aether_os && npm test                                      # 27 tests
 ```
 

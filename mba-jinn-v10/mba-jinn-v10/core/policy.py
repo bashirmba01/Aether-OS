@@ -11,6 +11,7 @@ and live step/activity state streamed to the Electron Pilot HUD.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import os
 import re
 import secrets
@@ -82,6 +83,22 @@ _SYSTEM_PATHS = re.compile(r"^[a-z]:\\(?:Windows|Program Files(?: \(x86\))?|Prog
 
 _ASK_ACTIONS = {"lock_pc", "sleep_pc", "shutdown_pc", "restart_pc"}
 
+_TRUE_WORDS = {"true", "1", "yes", "y", "haan", "han", "approved", "confirm", "confirmed"}
+
+
+def is_confirmed(value: Any) -> bool:
+    """Strict confirmation parsing.
+
+    LLMs frequently pass the *string* ``"false"`` — ``bool("false")`` is
+    True in Python, which silently bypassed every ``confirmed`` gate.
+    Only a real ``True`` or an explicit yes-word counts.
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_WORDS
+    return False
+
 
 def screen_path(raw_path: str, mode: str = "read") -> dict[str, Any]:
     """Check whether a filesystem path is safe to read or write."""
@@ -137,7 +154,8 @@ def screen_action(tool_name: str, args: dict[str, Any] | None = None) -> dict[st
             if _st["level"] == "ask":
                 return {"level": "ask", "reason": _st["reason"], "detail": _txt[:500]}
 
-    if name in ("send_whatsapp", "send_whatsapp_cloud", "browser_use_agent", "phone_call") and not bool(a.get("confirmed")):
+    if name in ("send_whatsapp", "send_whatsapp_cloud", "whatsapp_send",
+                "gmail_send", "browser_use_agent", "phone_call") and not is_confirmed(a.get("confirmed")):
         return {
             "level": "ask",
             "reason": f"performs external action '{name}'",
@@ -148,6 +166,23 @@ def screen_action(tool_name: str, args: dict[str, Any] | None = None) -> dict[st
         cmd = str(a.get("command") or a.get("cmd") or a.get("script") or "")
         verdict = screen_shell_command(cmd)
         return {**verdict, "detail": cmd[:500]}
+
+    if name == "pc_process":
+        # Background-process start is shell execution — it must go through
+        # the same screen as pc_exec_session (previously it was "auto",
+        # so `rm -rf ...` via pc_process skipped approval entirely).
+        op = str(a.get("op") or a.get("subaction") or "list").strip().lower()
+        if op == "start":
+            cmd = str(a.get("command") or a.get("cmd") or "")
+            return {**screen_shell_command(cmd), "detail": cmd[:500]}
+        if op in ("kill", "stdin") and not is_confirmed(a.get("confirmed")):
+            return {"level": "ask", "reason": f"pc_process '{op}' affects a running process",
+                    "detail": str(a)[:400]}
+        return {"level": "auto", "reason": "", "detail": ""}
+
+    if name in ("fs_delete", "delete_file", "fs_remove", "remove_file") and not is_confirmed(a.get("confirmed")):
+        return {"level": "ask", "reason": "deletes a file",
+                "detail": str(a.get("path") or a.get("file_path") or "")[:300]}
 
     if name == "code_pilot":
         act = str(a.get("action") or "list_dir").strip().lower()
@@ -161,12 +196,19 @@ def screen_action(tool_name: str, args: dict[str, Any] | None = None) -> dict[st
             if not pv["ok"]:
                 return {"level": "never", "reason": pv["reason"], "detail": path_val[:300]}
             return {"level": "auto", "reason": "", "detail": path_val[:300]}
-        if act == "launch_software" and not bool(a.get("confirmed")):
+        if act == "launch_software" and not is_confirmed(a.get("confirmed")):
             return {"level": "ask", "reason": "launches software via code_pilot", "detail": str(a.get("app_path") or "")[:300]}
 
-    if name in ("fs_read", "fs_write", "fs_edit", "read_file", "write_file"):
-        mode = "read" if name in ("fs_read", "read_file") else "write"
-        path_val = str(a.get("path") or a.get("file_path") or "")
+    if name == "inbox_guard":
+        act = str(a.get("action") or "").strip().lower()
+        if act == "send" and not is_confirmed(a.get("confirmed")):
+            return {"level": "ask", "reason": "sends an email via inbox_guard",
+                    "detail": str(a)[:500]}
+
+    if name in ("fs_read", "fs_write", "fs_edit", "read_file", "write_file",
+                "fs_list", "fs_search", "fs_mkdir"):
+        mode = "read" if name in ("fs_read", "read_file", "fs_list", "fs_search") else "write"
+        path_val = str(a.get("path") or a.get("file_path") or a.get("root_dir") or "")
         pv = screen_path(path_val, mode=mode)
         if not pv["ok"]:
             return {"level": "never", "reason": pv["reason"], "detail": path_val[:300]}
@@ -177,17 +219,32 @@ def screen_action(tool_name: str, args: dict[str, Any] | None = None) -> dict[st
     if name in _ASK_ACTIONS or name in ("process_terminator", "pc_power"):
         return {"level": "ask", "reason": f"runs '{name}' on this PC", "detail": str(a)[:400]}
 
-    if name == "desktop_action" and str(a.get("action") or "").lower() == "pc_power" and str(a.get("power_action") or a.get("target") or "").lower() in ("sleep", "restart", "shutdown") and not bool(a.get("confirmed")):
-        return {"level": "ask", "reason": f"runs PC power '{a.get('power_action') or a.get('target')}'", "detail": str(a)[:400]}
+    if name == "desktop_action":
+        # desktop_action is a multiplexed tool: its dangerous sub-actions
+        # (external sends, force-close, nested pc_process, power) must be
+        # screened individually — previously only pc_power was, so e.g.
+        # desktop_action{action: whatsapp_send} ran with level "auto".
+        sub = str(a.get("action") or "").strip().lower()
+        confirmed = is_confirmed(a.get("confirmed")) or is_confirmed(a.get("auto_send"))
+        if sub == "pc_power" and str(a.get("power_action") or a.get("target") or "").lower() in ("sleep", "restart", "shutdown") and not confirmed:
+            return {"level": "ask", "reason": f"runs PC power '{a.get('power_action') or a.get('target')}'", "detail": str(a)[:400]}
+        if sub in ("gmail_send", "gmail_compose", "whatsapp_send", "whatsapp_call") and not confirmed:
+            return {"level": "ask", "reason": f"performs external action 'desktop_action.{sub}'",
+                    "detail": str(a)[:500]}
+        if sub in ("close_app", "close", "quit", "exit", "kill", "terminate", "close_window") and not confirmed:
+            return {"level": "ask", "reason": f"closes an app/window via desktop_action.{sub} (unsaved work may be lost)",
+                    "detail": str(a.get("app") or a.get("target") or "")[:300]}
+        if sub == "pc_process":
+            return screen_action("pc_process", a)
 
-    if name in ("send_email", "create_calendar_event") and not bool(a.get("confirmed")):
+    if name in ("send_email", "create_calendar_event") and not is_confirmed(a.get("confirmed")):
         return {
             "level": "ask",
             "reason": f"performs external action '{name}'",
             "detail": str(a)[:500],
         }
 
-    if name == "app_skill" and not bool(a.get("confirmed")):
+    if name == "app_skill" and not is_confirmed(a.get("confirmed")):
         from core.connected_apps import is_write_or_delete_skill
         toolkit = str(a.get("toolkit") or "")
         skill = str(a.get("skill") or "")
@@ -267,14 +324,81 @@ class TaskState:
 
 
 class PilotTaskManager:
-    """Thread-safe tracker for concurrent autonomous tasks + HUD approvals."""
+    """Thread-safe tracker for concurrent autonomous tasks + HUD approvals.
 
-    def __init__(self) -> None:
+    Persistence (opt-in): pass ``persist_path`` (or set env
+    ``MBA_JINN_TASK_REGISTRY`` for the global manager) and task records are
+    written atomically to that JSON file on every state change. On load,
+    tasks that were ``running`` when the previous process died come back as
+    ``interrupted`` — visible and re-queueable via :meth:`requeue_task`,
+    never silently lost and never fake-resumed. ``queued`` tasks wait for a
+    worker to pick them up via :meth:`claim_next_queued`.
+    """
+
+    def __init__(self, persist_path: str | None = None) -> None:
         self._lock = threading.RLock()
         self._tasks: dict[str, TaskState] = {}
         self._last_hud_poll: float = 0.0
         self._pilot_mode: str = "background"  # dry_run | background | drive
         self._target_app: str = ""
+        self._persist_path = os.path.expanduser(persist_path) if persist_path else ""
+        if self._persist_path:
+            self._load_persisted()
+
+    # -- persistence ------------------------------------------------------
+    def _load_persisted(self) -> None:
+        try:
+            with open(self._persist_path, encoding="utf-8") as fh:
+                rows = json.load(fh)
+        except Exception:
+            return
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            status = str(row.get("status") or "failed")
+            if status == "running":
+                status = "interrupted"  # previous process died mid-task
+            st = TaskState(
+                id=str(row["id"]),
+                objective=str(row.get("objective") or "")[:1200],
+                status=status,
+                activity=str(row.get("activity") or status.title())[:160],
+                model=str(row.get("model") or ""),
+                mode=str(row.get("mode") or "background"),
+                target_app=str(row.get("target_app") or ""),
+                verified=bool(row.get("verified")),
+                steps=list(row.get("steps") or [])[-25:],
+                report=str(row.get("report") or ""),
+                started_at=float(row.get("started_at") or time.time()),
+                ended_at=row.get("ended_at"),
+            )
+            if status == "interrupted" and not st.report:
+                st.report = "Interrupted by process restart; re-queue to resume."
+                st.ended_at = st.ended_at or time.time()
+            self._tasks[st.id] = st
+
+    def _persist_unlocked(self) -> None:
+        if not self._persist_path:
+            return
+        rows = [{
+            "id": t.id, "objective": t.objective, "status": t.status,
+            "activity": t.activity, "model": t.model, "mode": t.mode,
+            "target_app": t.target_app, "verified": t.verified,
+            "steps": t.steps[-25:], "report": t.report,
+            "started_at": t.started_at, "ended_at": t.ended_at,
+        } for t in sorted(self._tasks.values(), key=lambda x: x.started_at)[-100:]]
+        try:
+            parent = os.path.dirname(self._persist_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tmp = f"{self._persist_path}.tmp{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(rows, fh, ensure_ascii=False)
+            os.replace(tmp, self._persist_path)
+        except Exception:
+            pass  # persistence must never crash the task path
 
     def set_pilot_mode(self, mode: str | None = None, target_app: str | None = None) -> dict[str, str]:
         with self._lock:
@@ -309,30 +433,72 @@ class PilotTaskManager:
         cutoff = time.time() - 3600.0
         dead = [
             tid for tid, t in self._tasks.items()
-            if t.status != "running" and (t.ended_at or t.started_at) < cutoff
+            if t.status in ("completed", "failed", "cancelled")
+            and (t.ended_at or t.started_at) < cutoff
         ]
         for tid in dead:
             self._tasks.pop(tid, None)
 
-    def create_task(self, objective: str, *, model: str = "", mode: str = "", target_app: str = "") -> TaskState:
+    def create_task(self, objective: str, *, model: str = "", mode: str = "",
+                    target_app: str = "", queue_if_full: bool = False) -> TaskState:
+        """Create a running task; with ``queue_if_full`` a full house yields a
+        ``queued`` record (pick it up later with :meth:`claim_next_queued`)
+        instead of raising."""
         with self._lock:
             self._prune_unlocked()
             running = [t for t in self._tasks.values() if t.status == "running"]
-            if len(running) >= MAX_CONCURRENT_TASKS:
+            full = len(running) >= MAX_CONCURRENT_TASKS
+            if full and not queue_if_full:
                 raise RuntimeError(
                     f"Maximum {MAX_CONCURRENT_TASKS} concurrent tasks are already running; wait or stop one first."
                 )
             tid = f"task_{secrets.token_hex(5)}"
             st = TaskState(
                 id=tid,
-                objective=objective[:1200],
+                objective=str(objective or "")[:1200],
+                status="queued" if full else "running",
+                activity="Queued" if full else "Planning",
                 model=model,
                 mode=(mode or self._pilot_mode),
                 target_app=(target_app if target_app else self._target_app),
             )
             self._tasks[tid] = st
+            self._persist_unlocked()
             self._publish(st)
             return st
+
+    def claim_next_queued(self) -> TaskState | None:
+        """Promote the oldest queued task to running (worker pickup)."""
+        with self._lock:
+            running = [t for t in self._tasks.values() if t.status == "running"]
+            if len(running) >= MAX_CONCURRENT_TASKS:
+                return None
+            queued = sorted((t for t in self._tasks.values() if t.status == "queued"),
+                            key=lambda t: t.started_at)
+            if not queued:
+                return None
+            st = queued[0]
+            st.status = "running"
+            st.activity = "Planning"
+            st.abort_event.clear()
+            self._persist_unlocked()
+            self._publish(st)
+            return st
+
+    def requeue_task(self, task_id: str) -> TaskState | None:
+        """Re-queue an interrupted/failed/cancelled task for resume."""
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if not t or t.status not in ("interrupted", "failed", "cancelled"):
+                return None
+            t.status = "queued"
+            t.activity = "Queued (resume)"
+            t.report = ""
+            t.ended_at = None
+            t.abort_event.clear()
+            self._persist_unlocked()
+            self._publish(t)
+            return t
 
     def get_task(self, task_id: str) -> TaskState | None:
         with self._lock:
@@ -363,6 +529,7 @@ class PilotTaskManager:
                 t.steps.append(item)
             if clocks is not None:
                 t.clocks = dict(clocks)
+            self._persist_unlocked()
             self._publish(t)
 
     def upsert_step(self, task_id: str, step_id: str, step: dict[str, Any], *, activity: str | None = None, clocks: dict[str, Any] | None = None) -> None:
@@ -383,12 +550,17 @@ class PilotTaskManager:
                     break
             if not replaced:
                 t.steps.append(item)
+            self._persist_unlocked()
             self._publish(t)
 
     def finish_task(self, task_id: str, *, status: str, report: str, verified: bool, escalated: bool = False, model: str = "") -> None:
         with self._lock:
             t = self._tasks.get(task_id)
             if not t:
+                return
+            if t.status == "cancelled":
+                # User cancelled while the worker was finishing: the cancel
+                # wins, a late "completed" must not resurrect the task.
                 return
             if t.pending_approval and not t.pending_approval.event.is_set():
                 t.pending_approval.approved = False
@@ -402,17 +574,21 @@ class PilotTaskManager:
                 t.model = model
             t.activity = "Done" if status == "completed" else status.title()
             t.ended_at = time.time()
-
+            self._persist_unlocked()
             self._publish(t)
 
     def stop_task(self, task_id: str | None = None) -> list[str]:
         stopped: list[str] = []
         with self._lock:
-            targets = [self._tasks[task_id]] if task_id and task_id in self._tasks else [
-                t for t in self._tasks.values() if t.status == "running"
-            ]
+            if task_id:
+                # An unknown id must stop NOTHING (previously it fell through
+                # to "stop all running tasks").
+                targets = [self._tasks[task_id]] if task_id in self._tasks else []
+            else:
+                targets = [t for t in self._tasks.values()
+                           if t.status in ("running", "queued")]
             for t in targets:
-                if t.status != "running":
+                if t.status not in ("running", "queued"):
                     continue
                 t.abort_event.set()
                 if t.pending_approval and not t.pending_approval.event.is_set():
@@ -424,12 +600,18 @@ class PilotTaskManager:
                 t.ended_at = time.time()
                 stopped.append(t.id)
                 self._publish(t)
+            if stopped:
+                self._persist_unlocked()
         return stopped
 
     def request_approval(self, task_id: str, tool: str, reason: str, detail: str, timeout_s: float = APPROVAL_WAIT_SECS) -> tuple[bool, str]:
+        try:
+            timeout_s = max(0.05, min(float(timeout_s), 3600.0))
+        except (TypeError, ValueError):
+            timeout_s = APPROVAL_WAIT_SECS
         with self._lock:
             t = self._tasks.get(task_id)
-            if not t or t.abort_event.is_set():
+            if not t or t.abort_event.is_set() or t.status != "running":
                 return False, "CANCELLED"
             if not self.hud_active():
                 return False, "APPROVAL_REQUIRED_NO_HUD"
@@ -481,7 +663,8 @@ class PilotTaskManager:
             return True
 
 
-_PILOT_MANAGER = PilotTaskManager()
+_PILOT_MANAGER = PilotTaskManager(
+    persist_path=os.environ.get("MBA_JINN_TASK_REGISTRY") or None)
 
 
 def get_pilot_manager() -> PilotTaskManager:

@@ -18,7 +18,9 @@ import struct
 import time
 import urllib.parse
 
-VAULT_PATH = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro" / "Storage" / "site_vault.dpapi"
+_APPDATA_ROOT = (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn")
+VAULT_PATH = _APPDATA_ROOT / "MBACopilotPro" / "Storage" / "site_vault.dpapi"
 
 
 class _DATA_BLOB(ctypes.Structure):
@@ -27,7 +29,11 @@ class _DATA_BLOB(ctypes.Structure):
 
 def _dpapi_protect(raw_bytes: bytes) -> bytes:
     if os.name != "nt":
-        return raw_bytes
+        # Previously this returned the plaintext, so credentials were stored
+        # base64-only on Linux while claiming "dpapi-v1" encryption.
+        raise RuntimeError(
+            "Site vault requires Windows DPAPI; refusing to store credentials "
+            "unencrypted on this platform.")
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32
     in_buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
@@ -43,7 +49,8 @@ def _dpapi_protect(raw_bytes: bytes) -> bytes:
 
 def _dpapi_unprotect(enc_bytes: bytes) -> bytes:
     if os.name != "nt":
-        return enc_bytes
+        raise RuntimeError(
+            "Site vault requires Windows DPAPI; cannot decrypt on this platform.")
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32
     in_buf = ctypes.create_string_buffer(enc_bytes, len(enc_bytes))
@@ -119,7 +126,10 @@ def save_credential(
         "totp_seed": str(totp_seed or "").strip().replace(" ", ""),
         "updated_at": int(time.time()),
     }
-    _save_vault(vault)
+    try:
+        _save_vault(vault)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
     return {
         "ok": True,
         "site": norm,
@@ -158,7 +168,10 @@ def save_secret_blob(secret_id: str, data: dict) -> dict:
         return {"ok": False, "error": "secret_id and dict payload required."}
     vault = _load_vault()
     vault[f"secret::{sid}"] = {"_secret": True, "data": data, "updated_at": int(time.time())}
-    _save_vault(vault)
+    try:
+        _save_vault(vault)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
     return {"ok": True, "secret_id": sid}
 
 
@@ -183,7 +196,10 @@ def delete_secret_blob(secret_id: str) -> bool:
     if key not in vault:
         return False
     del vault[key]
-    _save_vault(vault)
+    try:
+        _save_vault(vault)
+    except Exception:
+        return False
     return True
 
 
@@ -208,7 +224,10 @@ def delete_credential(site: str, *, agent_id: str = "") -> dict:
     if key not in vault:
         return {"ok": False, "error": f"No saved credential for '{key}'."}
     del vault[key]
-    _save_vault(vault)
+    try:
+        _save_vault(vault)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
     return {"ok": True, "deleted": key}
 
 

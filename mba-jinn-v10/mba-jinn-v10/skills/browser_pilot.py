@@ -17,10 +17,10 @@ SKILL_META = {
         "with saved session cookies. Actions:\n"
         "'navigate' (url), 'snapshot', 'click_element' (target ref/text), 'type_input' (target, text), "
         "'upload' (target, file_paths), 'select' (target, value), 'wait_idle', 'extract_structured' (url), "
-        "'scroll' (direction), 'fill_login' (site), 'search_web' (query), 'autoplay_video' (query)."
+        "'scroll' (direction), 'fill_login' (site), 'search_web' (query), 'autoplay_video' (query), 'screenshot' (filename), 'extract_text' (url)."
     ),
     "args": {
-        "action": "navigate | snapshot | click_element | type_input | upload | select | wait_idle | extract_structured | scroll | fill_login | search_web | autoplay_video",
+        "action": "navigate | snapshot | click_element | type_input | upload | select | wait_idle | extract_structured | extract_text | scroll | fill_login | search_web | autoplay_video | screenshot",
         "url": "(navigate | extract_structured) target webpage URL",
         "target": "(click_element | type_input | upload | select) element [ref] number, text, or selector",
         "text": "(type_input) text to enter",
@@ -34,9 +34,14 @@ SKILL_META = {
 
 
 def _mcp_browser(tool_name: str, arguments: dict) -> str:
-    from core.mcp_client import get_mcp_manager
-    res = get_mcp_manager().call_tool("stonic-playwright", tool_name, arguments)
-    return str(res.get("result") or res)
+    try:
+        from core.mcp_client import get_mcp_manager
+        res = get_mcp_manager().call_tool("stonic-playwright", tool_name, arguments)
+    except Exception as exc:
+        return f"Browser pilot error ({tool_name}): {exc}"
+    if isinstance(res, dict) and res.get("ok") is False and not res.get("result"):
+        return f"Browser pilot error ({tool_name}): {res.get('error') or res}"
+    return str(res.get("result") or res) if isinstance(res, dict) else str(res)
 
 
 def _autoplay_video(query: str) -> str:
@@ -85,6 +90,13 @@ def _run(args: dict) -> str:
         return _mcp_browser("web_extract_structured", {"url": args.get("url") or ""})
     if action == "fill_login":
         return _mcp_browser("web_fill_saved_login", {"site": args.get("site") or ""})
+    if action == "screenshot":
+        return _mcp_browser("web_screenshot", {
+            "filename": args.get("filename") or "",
+            "full_page": bool(args.get("full_page")),
+        })
+    if action == "extract_text":
+        return _mcp_browser("web_extract_text", {"url": args.get("url") or ""})
     return f"Unknown browser_pilot action '{action}'."
 
 

@@ -17,22 +17,41 @@ except ImportError:  # pragma: no cover - base dependency
     yaml = None
 
 
+# Single source of truth for per-provider default models. core/llm.py
+# (_PROVIDERS) and switch_brain.py both read from here — do not duplicate
+# these literals elsewhere, they drifted apart before (gemini was
+# 2.0-flash here, 3.8-flash in llm.py, 3.5-flash-lite in switch_brain.py).
+DEFAULT_LLM_MODELS = {
+    "ollama": "qwen2.5:7b",
+    # llama-3.3-70b-versatile RETIRED hai (404) — ye default verified hai.
+    "groq": "openai/gpt-oss-20b",
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-3-5-sonnet-latest",
+    "gemini": "gemini-3.8-flash",
+    "deepseek": "deepseek-chat",
+    "mistral": "mistral-large-latest",
+    "xai": "grok-4.7",
+    "openrouter": "openrouter/free",
+}
+
 DEFAULTS = {
     "assistant": {"name": "JINN", "language": "en"},
     "llm": {
         "provider": "ollama",
         "host": "http://localhost:11434",
-        "model": "qwen2.5:7b",
-        # llama-3.3-70b-versatile RETIRED hai (404) — ye default verified hai.
-        "groq_model": "openai/gpt-oss-20b",
-        "openai_model": "gpt-4o-mini",
-        "anthropic_model": "claude-3-5-sonnet-latest",
-        "gemini_model": "gemini-2.0-flash",
-        "deepseek_model": "deepseek-chat",
-        "mistral_model": "mistral-large-latest",
-        "xai_model": "grok-4.7",
-        "openrouter_model": "openrouter/free",
+        "model": DEFAULT_LLM_MODELS["ollama"],
+        "groq_model": DEFAULT_LLM_MODELS["groq"],
+        "openai_model": DEFAULT_LLM_MODELS["openai"],
+        "anthropic_model": DEFAULT_LLM_MODELS["anthropic"],
+        "gemini_model": DEFAULT_LLM_MODELS["gemini"],
+        "deepseek_model": DEFAULT_LLM_MODELS["deepseek"],
+        "mistral_model": DEFAULT_LLM_MODELS["mistral"],
+        "xai_model": DEFAULT_LLM_MODELS["xai"],
+        "openrouter_model": DEFAULT_LLM_MODELS["openrouter"],
         "api_key": "",
+        # Which provider llm.api_key belongs to. make_llm() refuses to send
+        # the generic key to a different provider (stale-key guard).
+        "api_key_provider": "",
         "timeout": 120,
         "system_prompt": (
             "You are JINN, an intelligent bilingual AI assistant on the user's PC. "

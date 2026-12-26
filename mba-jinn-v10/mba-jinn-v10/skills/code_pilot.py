@@ -49,15 +49,34 @@ SKILL_META = {
     },
 }
 
+def _shell_argv(cmd: str) -> list:
+    """Platform shell for run_cmd: PowerShell on Windows, sh elsewhere.
+
+    Previously powershell was hardcoded, so run_cmd/test_and_debug always
+    failed with FileNotFoundError on Linux/macOS.
+    """
+    if os.name == "nt":
+        ps = shutil.which("powershell") or shutil.which("pwsh")
+        if ps:
+            return [ps, "-NoProfile", "-NonInteractive", "-Command", cmd]
+        return ["cmd", "/c", cmd]
+    shell = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
+    return [shell, "-c", cmd]
+
+
 def _run_terminal_command(cmd: str, cwd: str = None, timeout: int = 45):
-    """Executes a command safely via powershell and returns stdout, stderr and exit code."""
-    if not cmd or not cmd.strip():
+    """Executes a command via the platform shell; returns stdout/stderr/exit code."""
+    if not cmd or not str(cmd).strip():
         return "Error: Command cannot be empty."
     cwd = os.path.abspath(cwd) if cwd and os.path.exists(cwd) else None
-    
+    try:
+        timeout = max(1, min(int(timeout), 600))
+    except (TypeError, ValueError):
+        timeout = 45
+
     try:
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            _shell_argv(str(cmd)),
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -94,8 +113,14 @@ def _read_file(path: str, start: int = None, end: int = None):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
         total = len(lines)
-        s = max(1, int(start)) if start else 1
-        e = min(total, int(end)) if end else total
+        try:
+            s = max(1, int(start)) if start else 1
+        except (TypeError, ValueError):
+            s = 1
+        try:
+            e = min(total, int(end)) if end else total
+        except (TypeError, ValueError):
+            e = total
         
         numbered = [f"{i}: {lines[i-1]}" for i in range(s, e + 1)]
         return f"File: {path} (Lines {s}-{e} of {total}):\n" + "".join(numbered)
@@ -240,9 +265,21 @@ def _process_status(name: str):
     if not safe_name:
         return "Error: Invalid process name."
     try:
-        cmd = f"Get-Process -Name '*{safe_name}*' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet64"
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
-        out = res.stdout.strip()
+        if os.name == "nt":
+            cmd = f"Get-Process -Name '*{safe_name}*' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet64"
+            res = subprocess.run(_shell_argv(cmd), capture_output=True, text=True, timeout=20)
+            out = res.stdout.strip()
+        else:
+            # POSIX: pgrep -fl matches against the full command line.
+            pgrep = shutil.which("pgrep")
+            if not pgrep:
+                return "Error checking process: 'pgrep' not available on this system."
+            res = subprocess.run([pgrep, "-fl", safe_name],
+                                 capture_output=True, text=True, timeout=20)
+            # Exclude this probe's own pgrep line if it matched itself.
+            lines = [ln for ln in res.stdout.strip().splitlines()
+                     if "pgrep" not in ln.split(None, 1)[-1][:20]]
+            out = "\n".join(lines).strip()
         if not out:
             return f"Process matching '*{safe_name}*' is NOT running."
         return f"Running Process(es):\n{out}"
@@ -264,11 +301,19 @@ def _run(args):
         verdict = policy_mod.screen_action("code_pilot", {**args, "action": action})
         if verdict.get("level") == "never":
             return f"Security policy blocked action '{action}': {verdict.get('reason') or 'restricted'}"
-    except Exception:
-        pass
+        if verdict.get("level") == "ask" and not policy_mod.is_confirmed(args.get("confirmed")):
+            return (f"APPROVAL_REQUIRED: '{action}' requires user confirmation "
+                    f"({verdict.get('reason')}). Re-call with confirmed=true only "
+                    "after the user approves.")
+    except Exception as exc:
+        if action in ("run_cmd", "test_and_debug", "launch_software"):
+            return f"Security policy check failed, refusing '{action}': {exc}"
     
     if action == "run_cmd":
-        timeout = int(args.get("timeout", 45))
+        try:
+            timeout = int(args.get("timeout", 45))
+        except (TypeError, ValueError):
+            timeout = 45
         return _run_terminal_command(args.get("cmd", ""), cwd=args.get("cwd"), timeout=timeout)
     elif action == "read_file":
         return _read_file(args.get("path"), start=args.get("start_line"), end=args.get("end_line"))
@@ -279,7 +324,10 @@ def _run(args):
     elif action == "find_in_files":
         return _find_in_files(args.get("root_dir", "."), args.get("pattern", ""), ext=args.get("ext"))
     elif action == "list_dir":
-        depth = int(args.get("depth", 2))
+        try:
+            depth = int(args.get("depth", 2))
+        except (TypeError, ValueError):
+            depth = 2
         return _list_dir(args.get("path", "."), max_depth=depth)
     elif action == "launch_software":
         return _launch_software(args.get("app_path"), args_list=args.get("args_list", ""))

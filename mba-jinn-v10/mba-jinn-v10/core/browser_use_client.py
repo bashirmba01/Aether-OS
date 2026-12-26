@@ -42,8 +42,12 @@ _CHROME_PATHS_WINDOWS = [
 ]
 _CHROME_PATHS_POSIX = [
     "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
     "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/microsoft-edge",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 ]
 
 
@@ -54,6 +58,13 @@ def find_chrome_executable() -> str:
     for p in (_CHROME_PATHS_WINDOWS if os.name == "nt" else _CHROME_PATHS_POSIX):
         if os.path.isfile(p):
             return p
+    if os.name != "nt":
+        import shutil
+        for name in ("google-chrome", "chromium", "chromium-browser",
+                     "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                return found
     return ""
 
 

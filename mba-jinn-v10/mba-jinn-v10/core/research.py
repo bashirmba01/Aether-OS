@@ -17,6 +17,7 @@ Notes:
 from __future__ import annotations
 
 import html as _html
+import os as _os
 import http.client
 import ipaddress
 import re
@@ -189,6 +190,139 @@ def _open_pinned_connection(scheme: str, host: str, port: int,
         return _PinnedHTTPSConnection(host, port, address, timeout)
     return _PinnedHTTPConnection(host, port, address, timeout)
 
+
+# ---------------------------------------------------------------------------
+# Proxy / fake-IP DNS environments
+# ---------------------------------------------------------------------------
+# Some networks (corporate proxies, Clash/sing-box style egress, this
+# project's own test sandbox) answer DNS with "fake IPs" from the
+# benchmarking range 198.18.0.0/15 and require all traffic to go through
+# an HTTP(S) proxy from the environment. The pinned direct connection
+# above can never work there: the fake IP is not routable and is_global
+# is False, so every public page was rejected as "private address".
+# In exactly that situation (ALL DNS answers in 198.18/15 AND a proxy is
+# configured) we fetch through the trusted egress proxy instead, which
+# resolves the real address itself. Literal private IPs, localhost and
+# *.local stay blocked on every hop, redirects included.
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _env_proxy(scheme: str, host: str) -> str:
+    no_proxy = (_os.environ.get("NO_PROXY") or _os.environ.get("no_proxy") or "")
+    for entry in no_proxy.split(","):
+        entry = entry.strip().lower().lstrip(".")
+        if entry and (host == entry or host.endswith("." + entry)):
+            return ""
+    for var in (f"{scheme}_proxy", f"{scheme.upper()}_PROXY",
+                "all_proxy", "ALL_PROXY"):
+        val = (_os.environ.get(var) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _host_is_blocked_literal(host: str) -> bool:
+    host = (host or "").lower()
+    if not host or host in ("localhost", "localhost.localdomain",
+                            "metadata.google.internal") or host.endswith(".local"):
+        return True
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return False
+
+
+def _should_use_proxy(url: str) -> str:
+    """Return proxy URL when DNS is fake-IP and a proxy is configured."""
+    try:
+        parts = urlparse(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme not in ("http", "https") or _host_is_blocked_literal(host):
+            return ""
+        proxy = _env_proxy(parts.scheme, host)
+        if not proxy:
+            return ""
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addrs = [ipaddress.ip_address(i[4][0]) for i in infos]
+        if addrs and all(a in _FAKE_IP_NET for a in addrs):
+            return proxy
+    except Exception:
+        return ""
+    return ""
+
+
+def _fetch_via_proxy(url: str, proxy: str, *, timeout: int,
+                     max_bytes: int) -> dict:
+    """Fetch through the egress proxy; revalidate every redirect hop."""
+    import urllib.error
+    import urllib.request
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}),
+        _NoRedirect())
+    current = url.strip()
+    deadline = _time.monotonic() + timeout
+    for hop in range(5):
+        parts = urlparse(current)
+        host = (parts.hostname or "").lower()
+        if parts.scheme not in ("http", "https") or parts.username is not None \
+                or _host_is_blocked_literal(host):
+            return _fail(f"Sirf public address allow hai; private/local "
+                         f"address block kiya gaya: '{host}'.")
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            return _fail("Could not fetch page (page nahi khul saka): timeout")
+        req = urllib.request.Request(current, headers={
+            "User-Agent": _USER_AGENT, "Connection": "close"})
+        try:
+            resp = opener.open(req, timeout=max(1, remaining))
+            status, headers, raw = resp.status, resp.headers, resp.read(max_bytes)
+            resp.close()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location") if exc.headers else None
+                if not location:
+                    return _fail(f"'{host}' ne incomplete redirect diya.")
+                if hop >= 4:
+                    return _fail("Redirects bohat zyada hain; page fetch roka gaya.")
+                current = urljoin(current, location)
+                continue
+            return _fail(f"HTTP {exc.code} for '{host}' (page load nahi hua).")
+        except Exception as exc:
+            return _fail(f"Could not fetch '{host}' (page nahi khul saka): {exc}")
+        content_type = (headers.get("Content-Type") or "").lower()
+        if content_type and not any(
+                t in content_type for t in ("text/", "application/xhtml+xml")):
+            return _fail(f"'{host}' ne readable text/HTML ke bajaye doosri file type bheji.")
+        return _extract_result(bytes(raw), content_type, host)
+    return _fail("Redirects bohat zyada hain; page fetch roka gaya.")
+
+
+def _extract_result(raw: bytes, content_type: str, host: str) -> dict:
+    charset_match = re.search(r"\bcharset\s*=\s*[\"']?([^;\s\"']+)", content_type, re.I)
+    encoding = charset_match.group(1) if charset_match else "utf-8"
+    try:
+        html_text = raw.decode(encoding, errors="replace")
+    except LookupError:
+        html_text = raw.decode("utf-8", errors="replace")
+    text: str | None = None
+    try:
+        trafilatura = _trafilatura()
+        text = trafilatura.extract(html_text)
+    except Exception:
+        text = None
+    if not text:
+        text = _extract_fallback(html_text)
+    if not text:
+        return _fail(f"'{host}' se readable text nahi mila (page par text nahi).")
+    return _ok(_truncate(text))
+
+
 def fetch_page(url: str, *, timeout: int = 15,
                max_bytes: int = 5 * 1024 * 1024) -> dict:
     """Fetch readable text from a public page, pinning each request to checked DNS."""
@@ -201,6 +335,10 @@ def fetch_page(url: str, *, timeout: int = 15,
         return _fail("Timeout ya page limit ki value valid nahi.")
 
     current = url.strip()
+    proxy = _should_use_proxy(current)
+    if proxy:
+        return _fetch_via_proxy(current, proxy, timeout=timeout,
+                                max_bytes=max_bytes)
     deadline = _time.monotonic() + timeout
     host = ""
     conn = None
@@ -285,25 +423,7 @@ def fetch_page(url: str, *, timeout: int = 15,
         if conn is not None:
             conn.close()
 
-    charset_match = re.search(r"\bcharset\s*=\s*[\"']?([^;\s\"']+)", content_type, re.I)
-    encoding = charset_match.group(1) if charset_match else "utf-8"
-    try:
-        html_text = bytes(raw).decode(encoding, errors="replace")
-    except LookupError:
-        html_text = bytes(raw).decode("utf-8", errors="replace")
-    text: str | None = None
-    try:
-        trafilatura = _trafilatura()
-        text = trafilatura.extract(html_text)
-    except RuntimeError:
-        text = None
-    except Exception:
-        text = None
-    if not text:
-        text = _extract_fallback(html_text)
-    if not text:
-        return _fail(f"'{host}' se readable text nahi mila (page par text nahi).")
-    return _ok(_truncate(text))
+    return _extract_result(bytes(raw), content_type, host)
 
 
 _VIDEO_ID_PATTERNS = (

@@ -16,7 +16,11 @@ from core import site_vault
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 BROWSER_SCRIPT = str(BASE_DIR / "mcp_servers" / "browser_mcp.py")
-PROFILES_ROOT = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro" / "agent_profiles"
+# APPDATA is Windows-only; fall back to ~/.mba-jinn elsewhere so profiles
+# are not created relative to the CWD on Linux/macOS.
+PROFILES_ROOT = (Path(os.environ["APPDATA"]) / "MBACopilotPro" / "agent_profiles"
+                 if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn" / "MBACopilotPro" / "agent_profiles")
 
 _LOCK = threading.Lock()
 _PROCS: dict[str, tuple[str, _StdioMcpConn]] = {}

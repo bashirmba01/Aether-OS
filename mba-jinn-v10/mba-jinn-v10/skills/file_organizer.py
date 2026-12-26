@@ -37,53 +37,66 @@ def _run(args=None):
         
     counts = {}
     moved = []
-    
+    errors = []
+
     try:
         entries = os.listdir(folder)
     except Exception as e:
         return f"Folder read error: {e}"
-        
+
     for item in entries:
         full_path = os.path.join(folder, item)
         if not os.path.isfile(full_path):
             continue
-            
+
         ext = os.path.splitext(item)[1].lower()
         if not ext:
             continue
-            
+
         target_cat = "Others"
         for cat, ext_list in CATEGORIES.items():
             if ext in ext_list:
                 target_cat = cat
                 break
-                
-        counts[target_cat] = counts.get(target_cat, 0) + 1
-        
+
         target_dir = os.path.join(folder, target_cat)
-        if not simulate:
-            try:
-                os.makedirs(target_dir, exist_ok=True)
-                dest_path = os.path.join(target_dir, item)
-                if not os.path.exists(dest_path):
-                    shutil.move(full_path, dest_path)
-                    moved.append(f"{item} -> {target_cat}")
-            except Exception:
-                pass
-        else:
+        if simulate:
+            counts[target_cat] = counts.get(target_cat, 0) + 1
             moved.append(f"{item} -> {target_cat}")
-            
-    if not moved:
+            continue
+        try:
+            os.makedirs(target_dir, exist_ok=True)
+            dest_path = os.path.join(target_dir, item)
+            if os.path.exists(dest_path):
+                # Collision: never silently skip (that left loose files while
+                # reporting "already organized") and never overwrite — rename
+                # to "name (1).ext", "name (2).ext", ...
+                stem, suffix = os.path.splitext(item)
+                n = 1
+                while os.path.exists(dest_path):
+                    dest_path = os.path.join(target_dir, f"{stem} ({n}){suffix}")
+                    n += 1
+            shutil.move(full_path, dest_path)
+            counts[target_cat] = counts.get(target_cat, 0) + 1
+            moved.append(f"{item} -> {target_cat}/{os.path.basename(dest_path)}")
+        except Exception as exc:
+            errors.append(f"{item}: {exc}")
+
+    if not moved and not errors:
         return f"📁 Folder '{folder}' pehle se organized hai; koi loose files nahi mili."
-        
+
     mode_text = "[Simulate / Preview Only]" if simulate else "[Files Moved Successfully]"
     summary = "\n".join([f"• {cat}: {n} files" for cat, n in counts.items()])
-    return (
+    out = (
         f"🧹 {mode_text} for '{folder}':\n"
         f"Total Organized: {len(moved)} files\n"
         f"{summary}\n"
         f"(Folder neatly sorted into subdirectories)."
     )
+    if errors:
+        out += f"\n⚠️ {len(errors)} file(s) move nahi ho sakin:\n" + "\n".join(
+            f"• {e}" for e in errors)
+    return out
 
 def register():
     return {

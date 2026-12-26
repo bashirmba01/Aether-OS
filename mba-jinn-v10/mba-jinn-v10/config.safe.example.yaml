@@ -1,5 +1,36 @@
 # Merge these safe defaults into your local config.yaml.
 # Do not put API keys, passwords, chat history, or personal profile data in this file.
+llm:
+  # Provider: ollama (local, free, no key) | groq | gemini | openai |
+  # anthropic | deepseek | mistral | xai | openrouter
+  provider: ollama
+  host: http://localhost:11434        # Ollama only
+  model: qwen2.5:7b                   # Ollama model (ollama pull qwen2.5:7b)
+  # Cloud model overrides (defaults live in core/config.py DEFAULT_LLM_MODELS):
+  # groq_model: openai/gpt-oss-20b
+  # gemini_model: gemini-3.8-flash
+  # openai_model: gpt-4o-mini
+  # anthropic_model: claude-3-5-sonnet-latest
+  # deepseek_model: deepseek-chat
+  # mistral_model: mistral-large-latest
+  # xai_model: grok-4.7
+  # openrouter_model: openrouter/free
+  # API keys: prefer environment variables (see .env.example) over config.
+  # If you must put a key in config.yaml, use the provider-specific field
+  # (e.g. groq_api_key) — the generic api_key is only used when
+  # api_key_provider names the same provider, so a stale key is never
+  # sent to a different provider.
+  api_key: ""
+  api_key_provider: ""
+  # groq_api_key: ""
+  # gemini_api_key: ""
+  # openai_api_key: ""
+  # anthropic_api_key: ""
+  # deepseek_api_key: ""
+  # mistral_api_key: ""
+  # xai_api_key: ""
+  # openrouter_api_key: ""
+  timeout: 120
 hands:
   enabled: false
   fail_closed_on_unknown_window: true

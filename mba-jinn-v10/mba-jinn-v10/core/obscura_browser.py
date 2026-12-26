@@ -32,7 +32,10 @@ WIN_DOWNLOAD_URL = (
 
 _APPDATA_BASE = Path(os.environ.get("APPDATA", "")) if os.environ.get("APPDATA") else Path.home() / ".mba-jinn"
 DEFAULT_BIN_DIR = _APPDATA_BASE / "MBACopilotPro" / "bin" / "obscura"
-DEFAULT_SCREENSHOT_DIR = Path(os.path.expanduser(r"~\.mba-jinn\screenshots"))
+# expanduser(r"~\.mba-jinn\...") does not expand on POSIX (backslash is
+# not a separator there) and created a literal "~\.mba-jinn\screenshots"
+# directory in the CWD. Build the path portably.
+DEFAULT_SCREENSHOT_DIR = Path.home() / ".mba-jinn" / "screenshots"
 
 _ALLOWED_DUMP_MODES = frozenset({"html", "text", "links", "markdown", "assets", "original"})
 _ALLOWED_WAIT_UNTIL = frozenset({"load", "domcontentloaded", "networkidle0"})
@@ -123,11 +126,16 @@ def validate_public_url(raw_url: str, *, allow_private: bool = False) -> tuple[b
     except ValueError:
         try:
             infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-            for info in infos[:4]:
-                addr_str = str(info[4][0]).split("%")[0]
-                addr_ip = ipaddress.ip_address(addr_str)
+            addrs = [ipaddress.ip_address(str(i[4][0]).split("%")[0]) for i in infos[:4]]
+            # Fake-IP DNS (198.18.0.0/15) + configured egress proxy: the
+            # proxy resolves the real address, so the fake answer is not
+            # an SSRF target. Without a proxy it stays blocked.
+            fake_ip_net = ipaddress.ip_network("198.18.0.0/15")
+            if addrs and all(a in fake_ip_net for a in addrs) and _env_proxy():
+                return True, u
+            for addr_ip in addrs:
                 if not addr_ip.is_global:
-                    return False, f"SSRF guard: '{host}' private IP ({addr_str}) par resolve hota hai."
+                    return False, f"SSRF guard: '{host}' private IP ({addr_ip}) par resolve hota hai."
         except OSError:
             pass
     return True, u
@@ -215,9 +223,18 @@ def install_obscura(*, force: bool = False, timeout_s: int = 90) -> dict[str, An
     }
 
 
+def _env_proxy() -> str:
+    for var in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
+                "all_proxy", "ALL_PROXY"):
+        val = (os.environ.get(var) or "").strip()
+        if val:
+            return val
+    return ""
+
+
 def _build_global_flags(proxy: str = "", allow_private: bool = False) -> list[str]:
     flags: list[str] = []
-    px = str(proxy or "").strip()
+    px = str(proxy or "").strip() or _env_proxy()
     if px:
         flags.extend(["--proxy", px])
     if allow_private:

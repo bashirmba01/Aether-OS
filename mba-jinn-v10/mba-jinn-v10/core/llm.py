@@ -19,10 +19,13 @@ Uses only ``requests`` + stdlib. No network calls happen at import time.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
 import time
+
+logger = logging.getLogger(__name__)
 
 import requests
 
@@ -88,7 +91,7 @@ def _gemini_minimal_thinking_extra(model_id: str) -> dict | None:
         return {"google": {"thinking_config": {"thinking_level": "minimal"}}}
     return None
 
-from core.config import get
+from core.config import DEFAULT_LLM_MODELS, get
 
 _OLLAMA_FALLBACK_LOCK = threading.Lock()
 _OPENROUTER_DAILY_COOLDOWN_UNTIL = 0.0
@@ -184,6 +187,20 @@ class BaseLLM:
         self.model = model
         self.system_prompt = system_prompt
         self.timeout = timeout
+        # Set when a reply came from a fallback model/provider instead of
+        # self.model (e.g. local Ollama rescue after a cloud failure), so
+        # callers/UI can tell the user the model changed. Shape:
+        # {"provider": str, "model": str, "reason": str} or None.
+        # plan() copies it into the returned dict under "fallback".
+        self.last_fallback: "dict | None" = None
+
+    def _note_fallback(self, provider: str, model: str, reason: str) -> None:
+        self.last_fallback = {"provider": provider, "model": model, "reason": reason}
+        logger.warning(
+            "LLM fallback used: configured model %r failed (%s); "
+            "reply came from %s model %r instead.",
+            self.model, reason, provider, model,
+        )
 
     # -- must be provided by each provider --------------------------------
     def chat(self, messages) -> str:  # pragma: no cover - abstract
@@ -272,6 +289,7 @@ class BaseLLM:
             {"role": "user", "content": user_text},
         ]
         messages = [m for m in messages if m is not None]
+        self.last_fallback = None
         try:
             result = self.chat_with_tools(messages, focused_tools)
         except Exception as exc:
@@ -285,13 +303,20 @@ class BaseLLM:
             if not isinstance(args, dict):
                 args = {}
             if name and (not known or name in known or name == "finish"):
-                return {"action": name, "args": args}
-            return {"action": "chat", "reply": (result or {}).get("content") or f"I cannot call unknown tool '{name}'."}
+                return self._with_fallback({"action": name, "args": args})
+            return self._with_fallback({"action": "chat", "reply": (result or {}).get("content") or f"I cannot call unknown tool '{name}'."})
 
         content = (result or {}).get("content") or ""
         if "chat" in getattr(self, "__dict__", {}) or (content.lstrip().startswith(("{", "```", "<tool_call>", "<function="))):
-            return self._parse_text_plan(content, known)
-        return {"action": "chat", "reply": content}
+            return self._with_fallback(self._parse_text_plan(content, known))
+        return self._with_fallback({"action": "chat", "reply": content})
+
+    def _with_fallback(self, plan: dict) -> dict:
+        """Attach fallback metadata so the caller can show the model changed."""
+        if getattr(self, "last_fallback", None):
+            plan = dict(plan)
+            plan["fallback"] = dict(self.last_fallback)
+        return plan
 
 
 def _tools_to_openai(tools: list) -> list:
@@ -437,8 +462,13 @@ class OllamaLLM(BaseLLM):
             if resp.status_code == 200:
                 data = resp.json()
                 _record_usage_from_payload("ollama", self.model, data)
-                if "choices" in data and len(data["choices"]) > 0:
-                    return data["choices"][0]["message"]["content"]
+                choices = data.get("choices") if isinstance(data, dict) else None
+                if choices:
+                    content = (choices[0].get("message") or {}).get("content")
+                    if isinstance(content, str):
+                        return content
+                    # None/non-str content: fall through to /api/chat
+                    # instead of returning None to callers expecting str.
         except Exception:
             pass
 
@@ -453,9 +483,14 @@ class OllamaLLM(BaseLLM):
         try:
             data = resp.json()
             _record_usage_from_payload("ollama", self.model, data)
-            return data["message"]["content"]
+            content = data["message"]["content"]
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError("Ollama returned an unexpected response shape.") from exc
+        if content is None:
+            return ""
+        if not isinstance(content, str):
+            raise RuntimeError("Ollama returned an unexpected response shape.")
+        return content
 
 
 def _record_usage_from_payload(provider_hint: str, model_id: str, data: dict) -> None:
@@ -538,6 +573,7 @@ class OpenAICompatibleLLM(BaseLLM):
         openai_tools = _tools_to_openai(tools)
         if not openai_tools:
             return {"content": self.chat(messages), "tool_calls": []}
+        self.last_fallback = None
         candidates = [self.model]
         is_openrouter = "openrouter.ai" in self.base_url.lower()
         is_gemini = "generativelanguage.googleapis.com" in self.base_url.lower()
@@ -569,10 +605,24 @@ class OpenAICompatibleLLM(BaseLLM):
                     timeout=per_call_to,
                 )
                 if resp.status_code == 200:
-                    data = resp.json()
-                    _record_usage_from_payload(self.base_url, model_id, data)
-                    msg = (data.get("choices") or [{}])[0].get("message") or {}
-                    return {"content": msg.get("content") or "", "tool_calls": _parse_openai_tool_calls(msg)}
+                    try:
+                        data = resp.json()
+                    except Exception:
+                        data = None
+                    _record_usage_from_payload(self.base_url, model_id, data if isinstance(data, dict) else {})
+                    choices = data.get("choices") if isinstance(data, dict) else None
+                    msg = choices[0].get("message") if choices and isinstance(choices[0], dict) else None
+                    if isinstance(msg, dict):
+                        content = msg.get("content") or ""
+                        calls = _parse_openai_tool_calls(msg)
+                        if calls or (isinstance(content, str) and content.strip()):
+                            if model_id != self.model:
+                                self._note_fallback(self.base_url, model_id, last_err or "primary model unavailable")
+                            return {"content": content if isinstance(content, str) else "", "tool_calls": calls}
+                    # 200 but malformed/empty: NOT a fake empty success —
+                    # try the next candidate, else raise below.
+                    last_err = "empty response (HTTP 200 with no content or tool calls)"
+                    continue
                 last_err = f"HTTP {resp.status_code}: {resp.text[:220]}"
                 if is_gemini and resp.status_code in (404, 429):
                     _cool_model(self.base_url, model_id, 300.0)
@@ -588,8 +638,14 @@ class OpenAICompatibleLLM(BaseLLM):
         raise RuntimeError(f"LLM tool-calling request failed ({last_err or 'no response'})")
 
     def chat(self, messages) -> str:
-        """POST {base_url}/chat/completions with Gemini minimal-thinking boost, OpenRouter free fallback + Ollama rescue."""
+        """POST {base_url}/chat/completions with Gemini minimal-thinking boost, OpenRouter free fallback + Ollama rescue.
+
+        If a fallback model/provider produced the reply, ``self.last_fallback``
+        describes it ({"provider", "model", "reason"}) and a warning is logged —
+        the rescue is never silent.
+        """
         global _OPENROUTER_DAILY_COOLDOWN_UNTIL
+        self.last_fallback = None
         candidates = [self.model]
         is_openrouter = "openrouter.ai" in self.base_url.lower()
         is_gemini = "generativelanguage.googleapis.com" in self.base_url.lower()
@@ -629,11 +685,20 @@ class OpenAICompatibleLLM(BaseLLM):
                     timeout=per_call_to,
                 )
                 if resp.status_code == 200:
-                    data = resp.json()
-                    _record_usage_from_payload(self.base_url, model_id, data)
-                    content = data["choices"][0]["message"].get("content")
+                    try:
+                        data = resp.json()
+                    except Exception:
+                        data = None
+                    _record_usage_from_payload(self.base_url, model_id, data if isinstance(data, dict) else {})
+                    choices = data.get("choices") if isinstance(data, dict) else None
+                    msg = choices[0].get("message") if choices and isinstance(choices[0], dict) else None
+                    content = msg.get("content") if isinstance(msg, dict) else None
                     if isinstance(content, str) and content.strip():
+                        if model_id != self.model:
+                            self._note_fallback(self.base_url, model_id, last_err or "primary model unavailable")
                         return content
+                    last_err = "empty response (HTTP 200 with no content)"
+                    continue
                 last_err = f"HTTP {resp.status_code}: {resp.text[:220]}"
                 if is_gemini and resp.status_code in (404, 429):
                     _cool_model(self.base_url, model_id, 300.0)
@@ -673,6 +738,12 @@ class OpenAICompatibleLLM(BaseLLM):
                     ocontent = (oresp.json().get("message") or {}).get("content")
                     if isinstance(ocontent, str) and ocontent.strip():
                         self._ollama_fallback_used = True
+                        # Surface it: caller/UI must be able to know the
+                        # cloud model failed and local Ollama answered.
+                        self._note_fallback(
+                            "ollama", local_model,
+                            last_err or "cloud provider unavailable",
+                        )
                         return ocontent
         except Exception:
             pass
@@ -727,7 +798,7 @@ class AnthropicLLM(BaseLLM):
         }
         try:
             resp = requests.post(
-                f"{_ANTHROPIC_BASE_URL}/v1/messages",
+                f"{_ANTHROPIC_BASE_URL}/messages",  # base already ends /v1
                 headers=self._headers(),
                 json=payload,
                 timeout=self.timeout,
@@ -736,14 +807,25 @@ class AnthropicLLM(BaseLLM):
             raise RuntimeError(f"Anthropic request failed: {exc}") from exc
         if resp.status_code != 200:
             raise RuntimeError(f"Anthropic request failed (HTTP {resp.status_code}): {resp.text[:300]}")
-        data = resp.json()
-        _record_usage_from_payload("anthropic", self.model, data)
-        blocks = data.get("content") or []
-        content = "".join(b.get("text") for b in blocks if b.get("type") == "text")
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise RuntimeError("Anthropic returned a malformed (non-JSON) response.") from exc
+        _record_usage_from_payload("anthropic", self.model, data if isinstance(data, dict) else {})
+        blocks = data.get("content") if isinstance(data, dict) else None
+        if not isinstance(blocks, list):
+            raise RuntimeError("Anthropic returned an unexpected response shape (no content blocks).")
+        content = "".join(
+            b.get("text") or "" for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
         calls = [
             {"name": str(b.get("name") or ""), "arguments": b.get("input") or {}}
-            for b in blocks if b.get("type") == "tool_use" and b.get("name")
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name")
         ]
+        if not calls and not content.strip():
+            raise RuntimeError("Anthropic returned an empty response (no text or tool calls).")
         return {"content": content, "tool_calls": calls}
 
     def chat(self, messages) -> str:
@@ -758,7 +840,7 @@ class AnthropicLLM(BaseLLM):
         }
         try:
             resp = requests.post(
-                f"{_ANTHROPIC_BASE_URL}/v1/messages",
+                f"{_ANTHROPIC_BASE_URL}/messages",  # base already ends /v1
                 headers=self._headers(),
                 json=payload,
                 timeout=self.timeout,
@@ -771,9 +853,14 @@ class AnthropicLLM(BaseLLM):
             )
         try:
             data = resp.json()
-            _record_usage_from_payload("anthropic", self.model, data)
+            _record_usage_from_payload("anthropic", self.model, data if isinstance(data, dict) else {})
             blocks = data["content"]
-            return "".join(b["text"] for b in blocks if b.get("type") == "text")
+            if not isinstance(blocks, list):
+                raise TypeError("content is not a list")
+            return "".join(
+                b.get("text") or "" for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError(
                 "Anthropic returned an unexpected response shape."
@@ -788,7 +875,7 @@ _PROVIDERS = {
         "base_url": "https://api.groq.com/openai/v1",
         # NOTE (verified 2026-09-27): llama-3.3-70b-versatile is RETIRED
         # (404 model_not_found). openai/gpt-oss-20b works on the free tier.
-        "default_model": "openai/gpt-oss-20b",
+        "default_model": DEFAULT_LLM_MODELS["groq"],
         "model_key": "groq_model",
         "env_var": "GROQ_API_KEY",
         "key_url": "https://console.groq.com/keys",
@@ -796,7 +883,7 @@ _PROVIDERS = {
     "openai": {
         "class": OpenAICompatibleLLM,
         "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-4o-mini",
+        "default_model": DEFAULT_LLM_MODELS["openai"],
         "model_key": "openai_model",
         "env_var": "OPENAI_API_KEY",
         "key_url": "https://platform.openai.com/api-keys",
@@ -804,7 +891,7 @@ _PROVIDERS = {
     "gemini": {
         "class": OpenAICompatibleLLM,
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "default_model": "gemini-3.8-flash",
+        "default_model": DEFAULT_LLM_MODELS["gemini"],
         "model_key": "gemini_model",
         "env_var": "GEMINI_API_KEY",
         "key_url": "https://aistudio.google.com/app/apikey",
@@ -812,7 +899,7 @@ _PROVIDERS = {
     "anthropic": {
         "class": AnthropicLLM,
         "base_url": _ANTHROPIC_BASE_URL,
-        "default_model": "claude-3-5-sonnet-latest",
+        "default_model": DEFAULT_LLM_MODELS["anthropic"],
         "model_key": "anthropic_model",
         "env_var": "ANTHROPIC_API_KEY",
         "key_url": "https://console.anthropic.com/",
@@ -820,7 +907,7 @@ _PROVIDERS = {
     "deepseek": {
         "class": OpenAICompatibleLLM,
         "base_url": "https://api.deepseek.com",
-        "default_model": "deepseek-chat",
+        "default_model": DEFAULT_LLM_MODELS["deepseek"],
         "model_key": "deepseek_model",
         "env_var": "DEEPSEEK_API_KEY",
         "key_url": "https://platform.deepseek.com/api_keys",
@@ -828,7 +915,7 @@ _PROVIDERS = {
     "mistral": {
         "class": OpenAICompatibleLLM,
         "base_url": "https://api.mistral.ai/v1",
-        "default_model": "mistral-large-latest",
+        "default_model": DEFAULT_LLM_MODELS["mistral"],
         "model_key": "mistral_model",
         "env_var": "MISTRAL_API_KEY",
         "key_url": "https://console.mistral.ai/api-keys",
@@ -837,7 +924,7 @@ _PROVIDERS = {
         "class": OpenAICompatibleLLM,
         "base_url": "https://api.x.ai/v1",
         # Current flagship per docs.x.ai (checked 2026-09-27): grok-4.7.
-        "default_model": "grok-4.7",
+        "default_model": DEFAULT_LLM_MODELS["xai"],
         "model_key": "xai_model",
         "env_var": "XAI_API_KEY",
         "key_url": "https://console.x.ai/",
@@ -847,7 +934,7 @@ _PROVIDERS = {
         "base_url": "https://openrouter.ai/api/v1",
         # ":free" suffix = free-tier models; the free list rotates, see
         # https://openrouter.ai/models — any "model:free" id works here.
-        "default_model": "openrouter/free",
+        "default_model": DEFAULT_LLM_MODELS["openrouter"],
         "model_key": "openrouter_model",
         "env_var": "OPENROUTER_API_KEY",
         "key_url": "https://openrouter.ai/keys",
@@ -860,24 +947,85 @@ _PROVIDERS = {
 
 _VALID_PROVIDERS = ["ollama"] + sorted(_PROVIDERS)
 
+# Recognisable key prefixes per provider, used to stop a stale generic
+# llm.api_key (left over from a previous provider) being silently sent to
+# a different provider. Only unambiguous prefixes are listed.
+_KEY_PREFIX_OWNERS = (
+    ("gsk_", "groq"),
+    ("sk-ant-", "anthropic"),
+    ("sk-or-", "openrouter"),
+    ("AIza", "gemini"),
+    ("xai-", "xai"),
+)
+
+
+def _generic_key_block_reason(cfg: dict, provider: str, generic_key: str) -> "str | None":
+    """Why the generic llm.api_key must not go to *provider*, or None if OK.
+
+    Blocked when (a) llm.api_key_provider explicitly tags it as another
+    provider's key, (b) it is an exact copy of another provider's
+    provider-specific key (stale mirror from switch_brain), or (c) its
+    prefix unambiguously belongs to another provider. An untagged legacy
+    key with no such evidence is still accepted for back-compat.
+    """
+    tagged = str(get(cfg, "llm.api_key_provider", "") or "").strip().lower()
+    if tagged and tagged != provider:
+        return f"llm.api_key is tagged as belonging to provider {tagged!r}"
+    for other in _PROVIDERS:
+        if other == provider:
+            continue
+        other_key = str(get(cfg, f"llm.{other}_api_key", "") or "").strip()
+        if other_key and other_key == generic_key:
+            return f"llm.api_key is a stale copy of llm.{other}_api_key"
+    for prefix, owner in _KEY_PREFIX_OWNERS:
+        if generic_key.startswith(prefix) and owner != provider:
+            return f"llm.api_key looks like a {owner!r} key (prefix {prefix!r})"
+    return None
+
+
+def _resolve_api_key(cfg: dict, provider: str) -> "tuple[str, str | None]":
+    """Return (api_key, block_reason) for *provider*.
+
+    Order: provider-specific config key, then generic llm.api_key (only if
+    not blocked as another provider's stale key), then the env var.
+    """
+    info = _PROVIDERS[provider]
+    specific = str(get(cfg, f"llm.{provider}_api_key", "") or "").strip()
+    if specific:
+        return specific, None
+    generic = str(get(cfg, "llm.api_key", "") or "").strip()
+    block_reason = _generic_key_block_reason(cfg, provider, generic) if generic else None
+    if generic and not block_reason:
+        return generic, None
+    env_key = str(os.environ.get(info["env_var"], "") or "").strip()
+    if env_key:
+        return env_key, None
+    return "", block_reason
+
 
 def make_llm(cfg: dict) -> BaseLLM:
     """Build the LLM client selected by ``llm.provider`` in *cfg*.
 
     Defaults to local ``ollama`` (works with zero config). For cloud providers
-    the API key comes from ``llm.api_key`` first, then the provider's env var;
-    a cloud provider with no key raises RuntimeError with the key-getting URL.
+    the API key comes from ``llm.<provider>_api_key``, then the generic
+    ``llm.api_key`` (refused if it belongs to a different provider — see
+    :func:`_generic_key_block_reason`), then the provider's env var.
+    A cloud provider with no usable key raises RuntimeError with the
+    key-getting URL.
     """
     provider = get(cfg, "llm.provider", "ollama") or "ollama"
     provider = str(provider).strip().lower()
 
     system_prompt = get(cfg, "llm.system_prompt", "") or ""
-    timeout = int(get(cfg, "llm.timeout", 120) or 120)
+    try:
+        timeout = max(5, min(600, int(get(cfg, "llm.timeout", 120) or 120)))
+    except (TypeError, ValueError):
+        raise ValueError("llm.timeout must be a number of seconds.") from None
 
     if provider == "ollama":
         return OllamaLLM(
             host=get(cfg, "llm.host", "http://localhost:11434"),
-            model=get(cfg, "llm.model", "qwen2.5:7b"),
+            model=get(cfg, "llm.model", DEFAULT_LLM_MODELS["ollama"]),
             system_prompt=system_prompt,
             timeout=timeout,
         )
@@ -890,18 +1038,19 @@ def make_llm(cfg: dict) -> BaseLLM:
 
     info = _PROVIDERS[provider]
 
-    # Config key wins (provider-specific first, then generic); env var is the fallback.
-    api_key = (
-        get(cfg, f"llm.{provider}_api_key", "")
-        or get(cfg, "llm.api_key", "")
-        or os.environ.get(info["env_var"], "")
-    )
+    api_key, block_reason = _resolve_api_key(cfg, provider)
     if not api_key:
+        stale = (
+            f" The generic llm.api_key was NOT used: {block_reason} — "
+            f"a stale key is never sent to a different provider."
+            if block_reason else ""
+        )
         raise RuntimeError(
             f"LLM provider {provider!r} needs an API key, but none was found "
-            f"(checked llm.api_key and the {info['env_var']} environment variable). "
+            f"(checked llm.{provider}_api_key, llm.api_key and the "
+            f"{info['env_var']} environment variable).{stale} "
             f"Get a free key at {info['key_url']} and set it in config.yaml "
-            f"under llm.api_key, or export {info['env_var']}."
+            f"under llm.{provider}_api_key, or export {info['env_var']}."
         )
 
     model = get(cfg, f"llm.{info['model_key']}", info["default_model"]) or info["default_model"]
@@ -940,11 +1089,7 @@ def make_escalation_llm(cfg: dict) -> BaseLLM | None:
     if not esc_model:
         return None
     info = _PROVIDERS[provider]
-    api_key = (
-        get(cfg, f"llm.{provider}_api_key", "")
-        or get(cfg, "llm.api_key", "")
-        or os.environ.get(info["env_var"], "")
-    )
+    api_key, _block_reason = _resolve_api_key(cfg, provider)
     if not api_key:
         return None
     system_prompt = get(cfg, "llm.system_prompt", "") or ""

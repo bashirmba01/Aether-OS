@@ -103,17 +103,33 @@ def run_open_url(args: dict, dry_run: bool) -> dict:
         return {"ok": False, "result": f"Could not open URL: {e}", "needs_confirmation": False}
 
 
+def _is_news_query(query: str) -> bool:
+    """True only for clearly-news queries.
+
+    "latest" alone (e.g. "Python latest stable release") or a bare year
+    must NOT switch to news mode — that returned irrelevant headlines
+    instead of the actual answer (verified live 2026-12-26).
+    """
+    ql = f" {query.lower()} "
+    if any(w in ql for w in (" news", " headline", " khabar", " khabrain",
+                              " today", " aaj", "breaking")):
+        return True
+    return "latest news" in ql or "taza khabar" in ql
+
+
 def _ddgs_search(query: str) -> list[str]:
     try:
         from ddgs import DDGS  # lazy import; optional dependency
     except Exception:
         return []
     out: list[str] = []
-    is_news = any(w in query.lower() for w in ("news", "headline", "today", "aaj", "khabar", "latest", "2026"))
+    is_news = _is_news_query(query)
     try:
         if is_news:
             for r in (DDGS().news(query, max_results=5) or []):
-                out.append(f"{r.get('title', '')} - {r.get('url', r.get('href', ''))} - {r.get('body', '')}")
+                date = str(r.get('date') or '').strip()
+                stamp = f" [{date}]" if date else ""
+                out.append(f"{r.get('title', '')}{stamp} - {r.get('url', r.get('href', ''))} - {r.get('body', '')}")
     except Exception:
         pass
     if len(out) < 3:
@@ -346,7 +362,7 @@ def run_web_search(args: dict, dry_run: bool) -> dict:
                 lines.append(item)
 
     tl = query.lower()
-    is_news = any(w in tl for w in ("news", "headline", "today", "aaj", "khabar", "latest", "2026"))
+    is_news = _is_news_query(query)
     if len(lines) < 3:
         for item in _ddgs_search(query):
             if item not in lines:
@@ -354,6 +370,14 @@ def run_web_search(args: dict, dry_run: bool) -> dict:
     if (is_news or len(lines) < 3) and not lines:
         if any(tl.startswith(p) for p in ("what is ", "who is ", "define ")):
             lines.extend(_wiki_search(query))
+    # General queries: Bing web results before Google News — DDGS returns
+    # nothing behind some proxies, and news headlines are a poor answer to
+    # e.g. "Python latest stable release" (verified live 2026-12-26).
+    if not is_news and len(lines) < 3:
+        bing_url = f"https://www.bing.com/search?q={urllib.parse.quote(query)}&format=rss&cc=US&setlang=en"
+        for item in _rss_search(bing_url, "Bing"):
+            if item not in lines:
+                lines.append(item)
     if is_news or len(lines) < 3:
         gnews_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-US&gl=US&ceid=US:en"
         for item in _rss_search(gnews_url, "News"):
@@ -370,7 +394,12 @@ def run_web_search(args: dict, dry_run: bool) -> dict:
                 lines.append(item)
 
     if not lines:
-        return {"ok": True, "result": "No results found.", "needs_confirmation": False}
+        # Honest failure: every engine came back empty/unreachable. Reporting
+        # ok=True here let the agent claim a search succeeded with no data.
+        return {"ok": False,
+                "result": "No results found — search engines se kuch nahi mila "
+                          "(network ya query check karein).",
+                "needs_confirmation": False}
     return {"ok": True, "result": "\n".join(lines[:7]), "needs_confirmation": False}
 
 
@@ -439,12 +468,14 @@ def run_open_desktop_folder(args: dict, dry_run: bool) -> dict:
 
 
 def run_get_time(args: dict, dry_run: bool) -> dict:
-    now = datetime.datetime.now().strftime("%I:%M %p")
-    return {"ok": True, "result": f"The time is {now}.", "needs_confirmation": False}
+    # Include the local timezone so the time is never ambiguous/stale-looking.
+    now = datetime.datetime.now().astimezone()
+    stamp = now.strftime("%I:%M %p %Z (UTC%z)")
+    return {"ok": True, "result": f"The time is {stamp}.", "needs_confirmation": False}
 
 
 def run_get_date(args: dict, dry_run: bool) -> dict:
-    today = datetime.datetime.now().strftime("%A, %B %d, %Y")
+    today = datetime.datetime.now().astimezone().strftime("%A, %B %d, %Y (%Z)")
     return {"ok": True, "result": f"Today is {today}.", "needs_confirmation": False}
 
 
@@ -541,7 +572,10 @@ def run_remember(args: dict, dry_run: bool, memory) -> dict:
         return {"ok": False, "result": "Missing 'key'.", "needs_confirmation": False}
     if dry_run:
         return _describe("remember", f"{key} = {args.get('value')}")
-    memory.remember(key, args.get("value"))
+    value = args.get("value")
+    if value is None:
+        return {"ok": False, "result": "Missing 'value'.", "needs_confirmation": False}
+    memory.remember(key, str(value))
     return {"ok": True, "result": f"Remembered '{key}'.", "needs_confirmation": False}
 
 
@@ -693,7 +727,7 @@ def list_tools() -> list[dict]:
 def dispatch(name: str, args: dict | None = None,
              dry_run: bool = False, memory=None) -> dict:
     """Dispatch an action. Returns {"ok","result","needs_confirmation"}."""
-    args = args or {}
+    args = args if isinstance(args, dict) else {}
     entry = ACTIONS.get(name)
     if entry is None:
         return {"ok": False, "result": f"Unknown action '{name}'.",

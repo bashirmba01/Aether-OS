@@ -90,7 +90,9 @@ def _db_path(config: dict | None) -> str:
 
 def _connect(config: dict | None) -> sqlite3.Connection:
     path = _db_path(config)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute(
@@ -127,6 +129,8 @@ class Scheduler:
 
     # -- CRUD ------------------------------------------------------------
     def schedule(self, name: str, spec: str, task: str, args: dict | None = None) -> str:
+        if not str(name or "").strip():
+            return "Job ka naam lazmi hai."
         if task not in TASK_REGISTRY:
             return (f"Task nahi mila: '{task}'. Available: "
                     f"{', '.join(sorted(TASK_REGISTRY)) or 'koi nahi'}")
@@ -201,8 +205,17 @@ class Scheduler:
                     "SELECT * FROM jobs WHERE enabled = 1 AND next_run <= ?",
                     (now.isoformat(timespec="seconds"),)).fetchall()
                 for r in rows:
-                    args = json.loads(r["args"] or "{}")
-                    result = self._run_task(r["task"], args)
+                    try:
+                        args = json.loads(r["args"] or "{}")
+                        if not isinstance(args, dict):
+                            args = {}
+                    except Exception:
+                        args = {}
+                    # One bad job must not block the rest of the pass.
+                    try:
+                        result = self._run_task(r["task"], args)
+                    except Exception as exc:
+                        result = f"Task me ghalti: {exc}"
                     kind = r["kind"]
                     if kind == "daily":
                         _, _, nxt = parse_spec(r["spec"], now)
