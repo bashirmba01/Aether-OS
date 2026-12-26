@@ -92,8 +92,8 @@ class WhatsAppCloudClient:
         """Send a plain-text WhatsApp message. Returns the Graph API response."""
         self._require_configured()
         recipient = normalize_phone(to)
-        if not recipient:
-            raise ValueError('"to" must be a non-empty phone number.')
+        if len(recipient) < 7:
+            raise ValueError('"to" must be a valid phone number (at least 7 digits).')
         if not (body or "").strip():
             raise ValueError('"body" must be a non-empty string.')
         url = f"{GRAPH_BASE}/{self.api_version}/{self.phone_number_id}/messages"
@@ -158,8 +158,8 @@ class WhatsAppCloudClient:
         Graph API response. ``http_post`` injectable for tests."""
         self._require_configured()
         recipient = normalize_phone(to)
-        if not recipient:
-            raise ValueError('"to" must be a non-empty phone number.')
+        if len(recipient) < 7:
+            raise ValueError('"to" must be a valid phone number (at least 7 digits).')
         if not audio_bytes:
             raise ValueError("No audio bytes to send.")
         poster = http_post or self._http_post
