@@ -34,7 +34,12 @@ def _cli_profile_arg() -> str:
 
 
 _AGENT_ID = _cli_profile_arg()
-_APPDATA_ROOT = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro"
+# APPDATA only exists on Windows; without it Path("")/"MBACopilotPro" is a
+# RELATIVE path, so Linux/macOS runs created ./MBACopilotPro in the CWD and
+# the "persistent" profile moved with the working directory.
+_APPDATA_ROOT = (Path(os.environ["APPDATA"]) / "MBACopilotPro"
+                 if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn" / "MBACopilotPro")
 _ENV_PROFILE_DIR = os.environ.get("MBA_AGENT_PROFILE_DIR", "").strip()
 if _ENV_PROFILE_DIR:
     PROFILE_DIR = Path(os.path.expanduser(_ENV_PROFILE_DIR))
@@ -244,6 +249,22 @@ _EXTRACT_STRUCTURED_JS = r"""
 
 
 def _find_browser_exe() -> tuple[str | None, str | None]:
+    env_exe = os.environ.get("MBA_BROWSER_EXE", "").strip()
+    if env_exe and os.path.isfile(env_exe):
+        return env_exe, None
+    if os.name != "nt":
+        import shutil as _shutil
+        for name in ("google-chrome", "google-chrome-stable", "chromium",
+                     "chromium-browser", "microsoft-edge", "brave-browser"):
+            found = _shutil.which(name)
+            if found:
+                return found, None
+        for exe in ("/usr/bin/google-chrome", "/usr/bin/chromium",
+                    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"):
+            if os.path.isfile(exe):
+                return exe, None
+        return None, None  # Playwright's bundled Chromium will be used
     for exe in (
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -362,7 +383,14 @@ def _ensure_page():
         except Exception:
             _close_browser()
 
-    from playwright.sync_api import sync_playwright
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Playwright installed nahi hai — browser pilot ke liye chalao: "
+            "pip install playwright (Windows par installed Chrome/Edge use "
+            "hoga; Linux/macOS par 'playwright install chromium' bhi). "
+            f"Import error: {exc}") from exc
 
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     _PW = sync_playwright().start()
@@ -539,6 +567,8 @@ def _web_open(args: dict) -> str:
     url = str(args.get("url") or "").strip()
     if not url:
         return "Error: 'url' is required."
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url) and not re.match(r"^https?://", url, re.I):
+        return f"Error: sirf http/https URLs khul sakte hain (mila: {url.split('://')[0]}://...)."
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     page = _ensure_page()
@@ -891,7 +921,10 @@ def _web_wait(args: dict) -> str:
 
 def _web_screenshot(args: dict) -> str:
     page = _ensure_page()
-    out_dir = os.path.expanduser(r"~\.mba-jinn\screenshots")
+    # expanduser(r"~\.mba-jinn\screenshots") never expands on POSIX and
+    # created a literal backslash directory in the CWD.
+    out_dir = os.environ.get("MBA_SCREENSHOT_DIR", "").strip() or str(
+        Path.home() / ".mba-jinn" / "screenshots")
     os.makedirs(out_dir, exist_ok=True)
     fname = os.path.basename(str(args.get("filename") or f"web_{int(time.time())}.png"))
     if not fname.lower().endswith(".png"):
