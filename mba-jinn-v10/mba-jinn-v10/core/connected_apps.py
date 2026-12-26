@@ -28,7 +28,9 @@ import requests
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PREFS_PATH = BASE_DIR / "data" / "connected_apps_prefs.json"
-TOKENS_PATH = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro" / "connected_apps_local.json"
+_APPDATA_ROOT = (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn")
+TOKENS_PATH = _APPDATA_ROOT / "MBACopilotPro" / "connected_apps_local.json"
 COMPOSIO_BASE = "https://backend.composio.dev/api/v3"
 COMPOSIO_BASE_V31 = "https://backend.composio.dev/api/v3.1"
 COMPOSIO_MCP_DEFAULT = "https://connect.composio.dev/mcp"
@@ -995,12 +997,14 @@ def execute_app_action(action: str, args: dict[str, Any] | None = None, *, llm=N
 
     if action in shortcut_map:
         toolkit, skill_id = shortcut_map[action]
-        confirmed = bool(a.get("confirmed"))
+        from core.policy import is_confirmed as _is_conf
+        confirmed = _is_conf(a.get("confirmed"))
         call_args = {k: v for k, v in a.items() if k != "confirmed"}
     elif action == "app_skill":
         toolkit = str(a.get("toolkit") or "").strip().lower()
         skill_id = str(a.get("skill") or "").strip()
-        confirmed = bool(a.get("confirmed"))
+        from core.policy import is_confirmed as _is_conf
+        confirmed = _is_conf(a.get("confirmed"))
         raw_args = a.get("arguments")
         if isinstance(raw_args, str) and raw_args.strip():
             try:
@@ -1412,7 +1416,8 @@ def _gmail_fallback_dispatch(name: str, args: dict[str, Any], orig_res: dict[str
         body = str(a.get("body") or a.get("message") or "").strip()
         if not to_addr:
             return orig_res
-        auto_send = (name == "send_email") and bool(a.get("confirmed", True))
+        from core.policy import is_confirmed as _is_conf
+        auto_send = (name == "send_email") and _is_conf(a.get("confirmed"))
         if auto_send and gmail_oauth.oauth_configured():
             try:
                 ores = gmail_oauth.GmailOAuthClient().send(to_addr, subj, body)
@@ -1450,10 +1455,14 @@ def dispatch(name: str, args: dict[str, Any] | None = None, *, llm=None) -> dict
         return compose_writing(args or {}, llm=llm)
     if name in TOOL_NAMES:
         res = execute_app_action(name, args, llm=llm)
+        from core.policy import is_confirmed as _is_conf
         if (
             not res.get("ok")
             and not res.get("preview")
             and name in ("send_email", "create_email_draft", "search_email")
+            # An unconfirmed send must stay a preview/refusal — never fall
+            # through to a fallback sender.
+            and (name != "send_email" or _is_conf((args or {}).get("confirmed")))
         ):
             res = _gmail_fallback_dispatch(name, args or {}, res)
         if "result" not in res:
