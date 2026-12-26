@@ -58,7 +58,7 @@ _PALETTES = {
 
 
 def _output_dir() -> str:
-    d = os.path.expanduser(r"~\.mba-jinn\diagrams")
+    d = os.path.join(os.path.expanduser("~"), ".mba-jinn", "diagrams")
     os.makedirs(d, exist_ok=True)
     return d
 
