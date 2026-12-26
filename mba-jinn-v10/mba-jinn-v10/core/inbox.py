@@ -172,7 +172,8 @@ class InboxClient:
     def search_inbox(self, query: str, n: int = 10) -> list[dict]:
         """Gmail search jaisa: subject/from/body me lafz dhoondo."""
         conn = self._open()
-        typ, data = conn.uid("search", None, "TEXT", f'"{query}"')
+        safe_q = str(query or "").replace("\\", "").replace('"', "")
+        typ, data = conn.uid("search", None, "TEXT", f'"{safe_q}"')
         if typ != "OK" or not data or not data[0]:
             return []
         uids = data[0].split()
@@ -213,7 +214,7 @@ def summarize_inbox(config: dict | None = None, llm=None, n: int = 10,
             try:
                 client = gmail_mod.GmailOAuthClient(config, service=gmail_service)
                 emails = client.unread_important(n)
-            except RuntimeError as exc:
+            except Exception as exc:
                 if backend == "oauth":
                     return f"Inbox tayyar nahi: {exc}"
                 emails = None
@@ -273,8 +274,10 @@ def send_email(to: str, subject: str, body: str, config: dict | None = None, *,
     ``backend``: ``"auto"`` (OAuth when configured, else legacy SMTP),
     ``"oauth"`` (Gmail API only), ``"legacy"`` (SMTP only).
     """
-    to = (to or "").strip()
+    to = str(to or "").strip()
     cfg = config or {}
+    from .policy import is_confirmed as _is_conf
+    confirmed = _is_conf(confirmed)
 
     # 1) address-book check — naam ya email se dhoondo
     from . import email_marketing as em
@@ -309,9 +312,10 @@ def send_email(to: str, subject: str, body: str, config: dict | None = None, *,
                 oauth = gmail_mod.GmailOAuthClient(cfg, service=gmail_service)
                 res = oauth.send(real_to, subject, body,
                                  from_addr=str(get(cfg, "email_marketing.from_email", "")))
-            except RuntimeError as exc:
+            except Exception as exc:
                 if backend == "oauth":
-                    return f"Backend tayyar nahi: {exc}"
+                    return f"Backend tayyar nahi / bhejne me ghalti: {exc}"
+                # auto backend: fall through to legacy SMTP below
             else:
                 return f"✅ Email bhej di gayi (Gmail OAuth): {real_name} <{real_to}>"
 
