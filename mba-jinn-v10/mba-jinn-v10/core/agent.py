@@ -250,8 +250,14 @@ def _run_attempt(
                     except Exception as exc:  # dispatch_fn crashed
                         res = {"ok": False, "result": f"ERROR: {exc}"}
 
-        step_ok = bool(res.get("ok")) if isinstance(res, dict) else False
-        step_verified = bool(res.get("verified", step_ok)) if isinstance(res, dict) else False
+        # Tools may return a plain string (many skills do) — normalize instead
+        # of crashing the whole goal loop on res.get().
+        if isinstance(res, str):
+            res = {"ok": True, "result": res}
+        elif not isinstance(res, dict):
+            res = {"ok": res is not None, "result": "" if res is None else str(res)}
+        step_ok = bool(res.get("ok"))
+        step_verified = bool(res.get("verified", step_ok))
         observation = str(res.get("result", ""))[:_OBSERVATION_CAP]
         if evidence is not None:
             try:
