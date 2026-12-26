@@ -106,7 +106,27 @@ class GmailOAuthClient:
         return self._service.users().messages()
 
     @staticmethod
+    def _extract_body(payload: dict) -> str:
+        """text/plain body from a Gmail API payload (base64url parts)."""
+        if not isinstance(payload, dict):
+            return ""
+        mime = str(payload.get("mimeType") or "")
+        data = (payload.get("body") or {}).get("data") or ""
+        if mime == "text/plain" and data:
+            try:
+                return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode(
+                    "utf-8", errors="replace")
+            except Exception:
+                return ""
+        for part in payload.get("parts") or []:
+            body = GmailOAuthClient._extract_body(part)
+            if body:
+                return body
+        return ""
+
+    @staticmethod
     def _parse_message(raw: dict) -> dict:
+        raw = raw if isinstance(raw, dict) else {}
         headers = {h.get("name", "").lower(): h.get("value", "")
                    for h in (raw.get("payload") or {}).get("headers", [])}
         snippet = raw.get("snippet", "")
@@ -116,14 +136,19 @@ class GmailOAuthClient:
             "subject": headers.get("subject", "") or "(no subject)",
             "date": headers.get("date", "")[:16],
             "snippet": snippet[:300],
+            "body": GmailOAuthClient._extract_body(raw.get("payload") or {})[:8000],
             "labels": raw.get("labelIds", []),
         }
 
     # -- API ------------------------------------------------------------
     def list_messages(self, query: str = "", n: int = 10) -> list[dict]:
-        resp = self._messages().list(userId="me", q=query or "", maxResults=int(n)).execute()
+        try:
+            n = max(1, min(int(n), 100))
+        except (TypeError, ValueError):
+            n = 10
+        resp = self._messages().list(userId="me", q=str(query or ""), maxResults=n).execute()
         out = []
-        for m in resp.get("messages", [])[: int(n)]:
+        for m in (resp.get("messages") or [])[:n]:
             raw = self._messages().get(userId="me", id=m["id"], format="metadata").execute()
             out.append(self._parse_message(raw))
         return out
@@ -135,10 +160,14 @@ class GmailOAuthClient:
         return self.list_messages(query, n)
 
     def read_message(self, message_id: str) -> dict | None:
-        raw = self._messages().get(userId="me", id=message_id, format="full").execute()
+        if not str(message_id or "").strip():
+            raise ValueError("message_id is required.")
+        raw = self._messages().get(userId="me", id=str(message_id), format="full").execute()
         return self._parse_message(raw) if raw else None
 
     def send(self, to: str, subject: str, body: str, *, from_addr: str = "") -> dict:
+        if not str(to or "").strip() or "@" not in str(to):
+            raise ValueError('"to" must be a valid email address.')
         msg = EmailMessage()
         msg["To"] = to
         msg["Subject"] = subject or "(no subject)"
@@ -150,6 +179,8 @@ class GmailOAuthClient:
         return {"ok": True, "id": resp.get("id", ""), "to": to}
 
     def create_draft(self, to: str, subject: str, body: str) -> dict:
+        if not str(to or "").strip() or "@" not in str(to):
+            raise ValueError('"to" must be a valid email address.')
         msg = EmailMessage()
         msg["To"] = to
         msg["Subject"] = subject or "(no subject)"
