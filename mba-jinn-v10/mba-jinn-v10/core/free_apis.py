@@ -122,16 +122,44 @@ def weather(city: str, cfg: dict | None = None) -> str:
             parts.append(f"(aaj max {hi}°C / min {lo}°C)")
         if wind is not None:
             parts.append(f"hawa {wind} km/h")
+        # Freshness + source, so a stale reading is never passed off as live.
+        observed = str(cur.get("time") or "").replace("T", " ")
+        tz = str(fc.get("timezone") or "")
+        stamp = " ".join(x for x in (observed, tz) if x)
+        parts.append(f"[Open-Meteo{', ' + stamp if stamp else ''}]")
         return " ".join(parts)
     except Exception:
         return _met_norway_weather(lat, lon, name)
 
 
+def _convert_via_er_api(amount: float, from_cur: str, to_cur: str) -> str:
+    """Fallback: open.er-api.com (free, no key, ~160 currencies incl. PKR).
+
+    Frankfurter only carries ECB currencies — PKR (this app's default
+    target!) is not among them, so USD->PKR always 404'd there.
+    """
+    data = _get_json(f"https://open.er-api.com/v6/latest/{from_cur}")
+    rates = data.get("rates") or {}
+    if data.get("result") != "success" or to_cur not in rates:
+        raise RuntimeError(
+            f"Currency support nahi: {from_cur} -> {to_cur}. "
+            "Sahi code dein, misal USD / EUR / SAR / PKR."
+        )
+    per_unit = float(rates[to_cur])
+    converted = amount * per_unit
+    updated = str(data.get("time_last_update_utc") or "").strip()
+    stamp = f" [rate: {updated}, exchangerate-api.com]" if updated else ""
+    return (
+        f"{amount:,.2f} {from_cur} = {converted:,.2f} {to_cur} "
+        f"(1 {from_cur} = {per_unit:,.3f} {to_cur}){stamp}"
+    )
+
+
 def convert_currency(amount: float, from_cur: str, to_cur: str = "PKR") -> str:
-    """Convert money via Frankfurter (no key needed, ~30 currencies).
+    """Convert money, no key needed. Frankfurter first, er-api fallback.
 
     Example: convert_currency(100, "USD") ->
-    "100 USD = 27,845.50 PKR (1 USD = 278.455 PKR)".
+    "100 USD = 27,644.61 PKR (1 USD = 276.446 PKR) [rate: ..., ...]".
     """
     from_cur = (from_cur or "").strip().upper()
     to_cur = (to_cur or "PKR").strip().upper()
@@ -141,23 +169,30 @@ def convert_currency(amount: float, from_cur: str, to_cur: str = "PKR") -> str:
         raise RuntimeError(f"Raqam samajh nahi aayi: {amount!r}") from exc
     if not from_cur:
         raise RuntimeError("Currency code dein, misal USD / EUR / SAR.")
+    if amount < 0:
+        raise RuntimeError("Raqam negative nahi ho sakti.")
+    if from_cur == to_cur:
+        return f"{amount:,.2f} {from_cur} = {amount:,.2f} {to_cur} (same currency)"
 
-    data = _get_json(
-        "https://api.frankfurter.app/latest",
-        {"amount": amount, "from": from_cur, "to": to_cur},
-    )
-    rates = data.get("rates") or {}
-    if to_cur not in rates:
-        raise RuntimeError(
-            f"Currency support nahi: {from_cur} -> {to_cur}. "
-            "Frankfurter ~30 mashhoor currencies support karta hai."
+    try:
+        # frankfurter.app now 301s to frankfurter.dev; use the live host.
+        data = _get_json(
+            "https://api.frankfurter.dev/v1/latest",
+            {"amount": amount, "from": from_cur, "to": to_cur},
         )
-    converted = rates[to_cur]
-    per_unit = converted / amount if amount else 0
-    return (
-        f"{amount:,.2f} {from_cur} = {converted:,.2f} {to_cur} "
-        f"(1 {from_cur} = {per_unit:,.3f} {to_cur})"
-    )
+        rates = data.get("rates") or {}
+        if to_cur not in rates:
+            raise RuntimeError(f"Frankfurter me {to_cur} nahi hai")
+        converted = float(rates[to_cur])
+        per_unit = converted / amount if amount else 0
+        rate_date = str(data.get("date") or "").strip()
+        stamp = f" [rate date: {rate_date}, frankfurter.dev]" if rate_date else ""
+        return (
+            f"{amount:,.2f} {from_cur} = {converted:,.2f} {to_cur} "
+            f"(1 {from_cur} = {per_unit:,.3f} {to_cur}){stamp}"
+        )
+    except Exception:
+        return _convert_via_er_api(amount, from_cur, to_cur)
 
 
 _PRAYER_LABELS = [
