@@ -40,16 +40,35 @@ def _extract_path(text: str) -> str:
     m = re.search(r"([A-Za-z]:\\[^\r\n\"']+)", text)
     if m:
         return m.group(1).strip().rstrip(" ,.;")
+    # POSIX absolute / home paths (Linux/macOS installs).
+    m = re.search(r"((?:~|/)[^\s\r\n\"']+)", text)
+    if m and ("/" in m.group(1)[1:] or m.group(1).startswith("~")):
+        return m.group(1).strip().rstrip(" ,.;")
     return ""
+
+
+_CITY_STOP = ("the", "city", "weather", "mausam", "mosam", "prayer", "namaz",
+              "today", "aaj", "auqat", "waqt", "time", "forecast", "report",
+              "kya", "hai", "batao", "bata", "mein", "ka", "ki", "ke")
 
 
 def _extract_city(text: str) -> str:
     tl = text.lower()
+    # Roman Urdu possessive first: "Quetta ka mausam", "Lahore ki namaz",
+    # "namaz ke auqat Quetta" — the city comes BEFORE ka/ki/ke or after
+    # auqat/waqt. The old extractor only looked after prepositions, so
+    # "Quetta ka mausam batao" yielded no city (config default silently used).
+    for pat in (r"\b([a-z]{3,24})\s+(?:ka|ki|ke)\s+(?:mausam|mosam|weather|namaz|prayer)",
+                r"\b(?:auqat|waqt|times?)\s+(?:in\s+|of\s+|for\s+)?([a-z]{3,24})\b",
+                r"\b(?:mausam|mosam|weather|namaz)\s+(?:in|of|for|mein)\s+([a-z]{3,24})\b"):
+        m = re.search(pat, tl)
+        if m and m.group(1) not in _CITY_STOP:
+            return m.group(1).capitalize()
     for prep in ("in ", "of ", "for ", "me ", "mein ", "ka ", "ki "):
         m = re.search(rf"{re.escape(prep)}([a-zA-Z]{{3,24}})", tl)
         if m:
             cand = m.group(1).strip()
-            if cand not in ("the", "city", "weather", "mausam", "prayer", "namaz", "today", "aaj"):
+            if cand not in _CITY_STOP:
                 return cand.capitalize()
     return ""
 
@@ -273,12 +292,22 @@ def _args_city(text: str) -> dict:
 
 
 def _args_currency(text: str) -> dict:
-    m = re.search(r"(\d+(?:\.\d+)?)\s*([a-zA-Z]{3}|dollar|usd|euro|eur|riyal|sar|aed|gbp|pound)", text.lower())
-    aliases = {"dollar": "USD", "usd": "USD", "euro": "EUR", "eur": "EUR", "riyal": "SAR", "sar": "SAR", "aed": "AED", "gbp": "GBP", "pound": "GBP"}
+    aliases = {"dollar": "USD", "dollars": "USD", "usd": "USD", "euro": "EUR",
+               "euros": "EUR", "eur": "EUR", "riyal": "SAR", "riyals": "SAR",
+               "sar": "SAR", "aed": "AED", "dirham": "AED", "gbp": "GBP",
+               "pound": "GBP", "pounds": "GBP", "rupee": "PKR",
+               "rupees": "PKR", "pkr": "PKR"}
+    # Named currencies must win over the generic 3-letter code: the old
+    # pattern matched "dol" out of "100 dollar" -> from_cur="DOL".
+    m = re.search(
+        r"(\d+(?:\.\d+)?)\s*(dollars?|usd|euros?|eur|riyals?|sar|aed|dirham|"
+        r"gbp|pounds?|rupees?|pkr|[a-z]{3})\b", text.lower())
     amt = float(m.group(1)) if m else 1
     from_cur = aliases.get(m.group(2), m.group(2).upper()) if m else "USD"
     to_cur = "USD" if from_cur == "PKR" else "PKR"
-    m2 = re.search(r"\b(?:to|in|mein)\s+([a-zA-Z]{3}|pkr|usd|eur|sar|aed|gbp)\b", text.lower())
+    m2 = re.search(
+        r"\b(?:to|in|mein)\s+(dollars?|usd|euros?|eur|riyals?|sar|aed|dirham|"
+        r"gbp|pounds?|rupees?|pkr|[a-z]{3})\b", text.lower())
     if m2:
         to_cur = aliases.get(m2.group(1), m2.group(1).upper())
     return {"amount": amt, "from_cur": from_cur, "to_cur": to_cur}
