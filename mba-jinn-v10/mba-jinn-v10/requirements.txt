@@ -11,3 +11,4 @@ google-api-python-client>=2.100.0  # Gmail API (OAuth)
 google-auth-oauthlib>=1.2.0        # Gmail OAuth consent flow
 twilio>=9.13.1                     # Twilio Voice real phone calls
 browser-use==1.0.10                # browser-use Chrome agent (lazy-imported)
+playwright>=1.40.0           # browser_pilot / stonic-playwright MCP (uses installed Chrome/Edge on Windows; 'playwright install chromium' elsewhere)
