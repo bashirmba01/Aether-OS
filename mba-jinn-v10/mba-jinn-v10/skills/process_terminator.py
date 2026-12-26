@@ -20,7 +20,9 @@ SKILL_META = {
 
 PROTECTED_PROCESSES = {
     "explorer.exe", "svchost.exe", "system", "csrss.exe", "smss.exe",
-    "services.exe", "lsass.exe", "winlogon.exe"
+    "services.exe", "lsass.exe", "winlogon.exe",
+    # Linux core processes
+    "systemd", "init", "kthreadd", "sshd",
 }
 
 def _run(args=None):
@@ -30,15 +32,33 @@ def _run(args=None):
     
     if not name:
         return "Process ka naam batayein jisko band karna hai (e.g. 'notepad', 'chrome')."
-        
+    if any(c in name for c in "/\\*?|;&$`"):
+        return f"⚠️ Security Block: '{name}' valid process naam nahi hai."
+
     if not name.endswith(".exe"):
         exe_name = name + ".exe"
     else:
         exe_name = name
         
-    if exe_name in PROTECTED_PROCESSES:
-        return f"⚠️ Security Block: '{exe_name}' Windows core process hai; isko terminate nahi kiya ja sakta."
-        
+    if exe_name in PROTECTED_PROCESSES or name in PROTECTED_PROCESSES:
+        return f"⚠️ Security Block: '{name}' core system process hai; isko terminate nahi kiya ja sakta."
+
+    if os.name != "nt":
+        # Linux: exact-name match only (pkill -x), never a pattern kill.
+        import shutil as _sh
+        if not _sh.which("pkill"):
+            return "Process terminate nahi ho saka: is Linux machine par pkill available nahi."
+        cmd = ["pkill", "-9" if force else "-TERM", "-x", name]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        except Exception as e:
+            return f"Process terminate karne mein error: {e}"
+        if res.returncode == 0:
+            return f"✅ '{name}' ko kamyabi se close kar diya gaya hai."
+        if res.returncode == 1:
+            return f"ℹ️ '{name}' is waqt chal nahi raha (no active process found)."
+        return f"⚠️ pkill response for '{name}': {(res.stdout or res.stderr or '').strip()}"
+
     cmd = ["taskkill"]
     if force:
         cmd.append("/F")
