@@ -7,9 +7,13 @@ const path = require('path');
 const ENC_MARK = 'aether-dpapi-v1';
 
 function getElectronSafeStorage() {
+  // DPAPI safeStorage only exists inside the Electron main process on
+  // Windows. Check before require('electron'): in plain Node that require
+  // resolves to the Electron binary path and can trigger a binary download.
+  if (process.platform !== 'win32' || !process.versions.electron) return null;
   try {
     const { safeStorage } = require('electron');
-    if (process.platform === 'win32' && safeStorage && safeStorage.isEncryptionAvailable()) {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
       return safeStorage;
     }
   } catch (_) {}
@@ -51,9 +55,9 @@ function writeJsonSecretFile(filePath, payload) {
   const ss = getElectronSafeStorage();
   if (ss) {
     const encrypted = ss.encryptString(text).toString('base64');
-    fs.writeFileSync(filePath, JSON.stringify({ enc: ENC_MARK, data: encrypted }, null, 2), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify({ enc: ENC_MARK, data: encrypted }, null, 2), { encoding: 'utf8', mode: 0o600 });
   } else {
-    fs.writeFileSync(filePath, text, 'utf8');
+    fs.writeFileSync(filePath, text, { encoding: 'utf8', mode: 0o600 });
   }
 }
 
@@ -118,6 +122,9 @@ function saveKey({ aetherUserDataDir, appDataDir = process.env.APPDATA || '' }, 
   const fn = fileMap[id];
   if (!fn) throw new Error(`Unknown key slot: ${id}`);
   const clean = String(token || '').trim();
+  if (!aetherUserDataDir && !appDataDir) {
+    throw new Error('saveKey: no user-data directory available');
+  }
   const baseDir = aetherUserDataDir || path.join(appDataDir, 'AetherOS');
   const dest = path.join(baseDir, 'Storage', fn);
   writeJsonSecretFile(dest, { token: clean, updatedAt: Date.now() });
@@ -128,8 +135,10 @@ function resolveOrCreateBackendToken({ appDataDir = process.env.APPDATA || '', a
   const envTok = String(process.env.MBA_VOICE_TOKEN || process.env.STONIC_VOICE_TOKEN || '').trim();
   if (envTok.length >= 32) return envTok;
 
+  // Only include the legacy AppData path when APPDATA is actually known;
+  // path.join('', ...) would silently become a cwd-relative token file.
   const candidates = [
-    path.join(appDataDir, 'MBACopilotPro', 'session_token.txt'),
+    appDataDir ? path.join(appDataDir, 'MBACopilotPro', 'session_token.txt') : '',
     aetherUserDataDir ? path.join(aetherUserDataDir, 'session_token.txt') : '',
   ].filter(Boolean);
 
@@ -144,10 +153,12 @@ function resolveOrCreateBackendToken({ appDataDir = process.env.APPDATA || '', a
 
   const fresh = crypto.randomBytes(32).toString('hex');
   const writeTo = candidates[0];
-  try {
-    fs.mkdirSync(path.dirname(writeTo), { recursive: true });
-    fs.writeFileSync(writeTo, fresh, 'utf8');
-  } catch (_) {}
+  if (writeTo) {
+    try {
+      fs.mkdirSync(path.dirname(writeTo), { recursive: true });
+      fs.writeFileSync(writeTo, fresh, { encoding: 'utf8', mode: 0o600 });
+    } catch (_) {}
+  }
   return fresh;
 }
 
