@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -833,7 +834,10 @@ def pc_power_action(action: str, *, confirmed: bool = False) -> dict[str, Any]:
         if os.name == "nt":
             subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"], shell=False, close_fds=True)
             return {"ok": True, "verified": True, "action": "lock", "result": "PC lock screen activate kar diya hai."}
-        return {"ok": False, "verified": False, "result": "Lock sirf Windows par supported hai."}
+        if sys.platform.startswith("linux"):
+            subprocess.Popen(["loginctl", "lock-session"], shell=False, close_fds=True)
+            return {"ok": True, "verified": True, "action": "lock", "result": "PC lock screen activate kar diya hai."}
+        return {"ok": False, "verified": False, "result": "Lock sirf Windows/Linux par supported hai."}
     if act not in ("sleep", "restart", "shutdown"):
         return {"ok": False, "verified": False, "result": f"Unsupported power action '{action}'. Use lock|sleep|restart|shutdown."}
     if not confirmed:
