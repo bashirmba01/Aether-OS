@@ -52,9 +52,45 @@ def _resolve_user_path(raw: str) -> str:
     return os.path.abspath(os.path.expanduser(p))
 
 
+def _screen_path_error(target: str, mode: str = "read") -> str:
+    """Private credential paths are blocked even for direct MCP clients."""
+    try:
+        from core.policy import screen_path
+        verdict = screen_path(target, mode=mode)
+        if not verdict.get("ok"):
+            return f"Error: Blocked: {verdict.get('reason')}: {target}"
+    except Exception:
+        pass
+    return ""
+
+
+def _approval_error(tool: str, args: dict) -> str:
+    """MCP has no approval UI: ask/never verdicts block unless confirmed."""
+    try:
+        from core.policy import is_confirmed, screen_action
+        verdict = screen_action(tool, args or {})
+        if verdict.get("level") == "never":
+            return f"Error: COMMAND_BLOCKED: {verdict.get('reason')}"
+        if verdict.get("level") == "ask" and not is_confirmed((args or {}).get("confirmed")):
+            return (f"Error: APPROVAL_REQUIRED: {verdict.get('reason')}. "
+                    "Re-call with confirmed=true only after the user approves.")
+    except Exception:
+        pass
+    return ""
+
+
+def _safe_int(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _fs_list(args: dict) -> str:
     target = _resolve_user_path(args.get("path") or "Desktop")
-    max_depth = max(1, min(4, int(args.get("depth") or 2)))
+    if (err := _screen_path_error(target)):
+        return err
+    max_depth = max(1, min(4, _safe_int(args.get("depth"), 2)))
     if not os.path.exists(target):
         return f"Error: Path does not exist: {target}"
     if os.path.isfile(target):
@@ -81,11 +117,15 @@ def _fs_list(args: dict) -> str:
 
 
 def _fs_read(args: dict) -> str:
+    if not str(args.get("path") or "").strip():
+        return "Error: 'path' is required."
     target = _resolve_user_path(args.get("path") or "")
-    if not target or not os.path.isfile(target):
+    if (err := _screen_path_error(target)):
+        return err
+    if not os.path.isfile(target):
         return f"Error: File not found: {target}"
-    start = max(1, int(args.get("start_line") or 1))
-    end = int(args.get("end_line") or 0)
+    start = max(1, _safe_int(args.get("start_line"), 1))
+    end = _safe_int(args.get("end_line"), 0)
     with open(target, "r", encoding="utf-8", errors="replace") as f:
         lines = f.readlines()
     if end <= 0 or end > len(lines):
@@ -95,20 +135,31 @@ def _fs_read(args: dict) -> str:
 
 
 def _fs_write(args: dict) -> str:
-    target = _resolve_user_path(args.get("path") or "")
-    content = args.get("content")
-    if not target or content is None:
+    if not str(args.get("path") or "").strip() or args.get("content") is None:
         return "Error: Both 'path' and 'content' are required."
+    target = _resolve_user_path(args.get("path") or "")
+    if (err := _screen_path_error(target, mode="write")):
+        return err
+    if os.path.isdir(target):
+        return f"Error: Path is a directory, not a file: {target}"
+    content = args.get("content")
     parent = os.path.dirname(target)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(target, "w", encoding="utf-8") as f:
-        f.write(str(content))
+    try:
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(str(content))
+    except OSError as exc:
+        return f"Error writing file: {exc}"
     return f"Successfully wrote {len(str(content))} chars to: {target}"
 
 
 def _fs_edit(args: dict) -> str:
+    if not str(args.get("path") or "").strip():
+        return "Error: 'path' is required."
     target = _resolve_user_path(args.get("path") or "")
+    if (err := _screen_path_error(target, mode="write")):
+        return err
     old_text = args.get("target") or ""
     new_text = args.get("replacement") if args.get("replacement") is not None else ""
     if not os.path.isfile(target):
@@ -125,13 +176,18 @@ def _fs_edit(args: dict) -> str:
 
 def _fs_search(args: dict) -> str:
     root_dir = _resolve_user_path(args.get("root_dir") or "Documents")
+    if (err := _screen_path_error(root_dir)):
+        return err
     pattern = str(args.get("pattern") or "")
     if not pattern:
         return "Error: 'pattern' is required."
     if not os.path.isdir(root_dir):
         return f"Error: Directory not found: {root_dir}"
     hits = []
-    rx = re.compile(pattern, re.IGNORECASE)
+    try:
+        rx = re.compile(pattern, re.IGNORECASE)
+    except re.error as exc:
+        return f"Error: Invalid regex pattern: {exc}"
     for root, dirs, files in os.walk(root_dir):
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "venv", "__pycache__")]
         for fn in files:
@@ -153,24 +209,33 @@ def _fs_search(args: dict) -> str:
 
 
 def _fs_mkdir(args: dict) -> str:
-    target = _resolve_user_path(args.get("path") or "")
-    if not target:
+    if not str(args.get("path") or "").strip():
         return "Error: 'path' is required."
-    os.makedirs(target, exist_ok=True)
+    target = _resolve_user_path(args.get("path") or "")
+    if (err := _screen_path_error(target, mode="write")):
+        return err
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError as exc:
+        return f"Error creating directory: {exc}"
     return f"Directory ready: {target}"
 
 
 def _pc_exec(args: dict) -> str:
-    cmd = str(args.get("cmd") or "").strip()
+    cmd = str(args.get("cmd") or args.get("command") or "").strip()
     if not cmd:
         return "Error: 'cmd' is required."
+    if (err := _approval_error("pc_exec", {**args, "command": cmd})):
+        return err
     cwd = _resolve_user_path(args.get("cwd")) if args.get("cwd") else None
     if cwd and not os.path.isdir(cwd):
         cwd = None
-    timeout = max(3, min(120, int(args.get("timeout") or 30)))
+    timeout = max(1, min(120, _safe_int(args.get("timeout"), 30)))
+    argv = (["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd]
+            if os.name == "nt" else ["/bin/sh", "-c", cmd])
     try:
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            argv,
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -227,6 +292,8 @@ def _pc_open(args: dict) -> str:
 
 
 def _pc_windows(_args: dict) -> str:
+    if os.name != "nt":
+        return "Error: pc_windows is Windows-only; not available on this Linux machine."
     ps = (
         "Get-Process | Where-Object {$_.MainWindowTitle -ne ''} | "
         "Select-Object Id, ProcessName, MainWindowTitle | Format-Table -AutoSize | Out-String"
@@ -235,7 +302,17 @@ def _pc_windows(_args: dict) -> str:
 
 
 def _pc_processes(args: dict) -> str:
-    name = str(args.get("name") or "").strip()
+    name = re.sub(r"[^A-Za-z0-9._ -]", "", str(args.get("name") or "")).strip()
+    if os.name != "nt":
+        try:
+            proc = subprocess.run(["ps", "-eo", "pid,comm,%mem", "--sort=-%mem"],
+                                  capture_output=True, text=True, timeout=10)
+            lines = (proc.stdout or "").splitlines()
+            if name:
+                lines = [lines[0]] + [ln for ln in lines[1:] if name.lower() in ln.lower()] if lines else []
+            return "\n".join(lines[:21]) or f"No process matching '{name}'."
+        except Exception as exc:
+            return f"Error listing processes: {exc}"
     if name:
         cmd = f"Get-Process -Name '*{name}*' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, CPU, MainWindowTitle | Format-Table -AutoSize | Out-String"
     else:
@@ -244,21 +321,15 @@ def _pc_processes(args: dict) -> str:
 
 
 def _pc_clipboard(args: dict) -> str:
+    from core import desktop_skills as desk_mod
     action = str(args.get("action") or "get").lower()
     if action == "set":
-        val = str(args.get("text") or "")
-        try:
-            import pyperclip
-            pyperclip.copy(val)
-            return f"Clipboard updated ({len(val)} chars)."
-        except Exception:
-            proc = subprocess.run(["clip"], input=val, text=True, check=False)
-            return f"Clipboard updated (exit={proc.returncode})."
-    try:
-        import pyperclip
-        return pyperclip.paste() or "(clipboard is empty)"
-    except Exception:
-        return _pc_exec({"cmd": "Get-Clipboard", "timeout": 5})
+        res = desk_mod.set_clipboard(str(args.get("text") or ""))
+        return str(res.get("result") or res)
+    res = desk_mod.get_clipboard()
+    if not res.get("ok"):
+        return f"Error: {res.get('result')}"
+    return res.get("text") or "(clipboard is empty)"
 
 
 def _pc_screenshot(args: dict) -> str:
@@ -302,8 +373,10 @@ def _pc_type_hotkey(args: dict) -> str:
 
 def _pc_ui_tree(args: dict) -> str:
     """Inspect real UI buttons, inputs, menus & coordinates in any desktop app via Windows UI Automation."""
+    if os.name != "nt":
+        return "Error: pc_ui_tree is Windows-only (UI Automation); not available on this Linux machine."
     win_filter = str(args.get("window_title") or "").replace("'", "''").strip()
-    max_items = max(10, min(80, int(args.get("max_items") or 45)))
+    max_items = max(10, min(80, _safe_int(args.get("max_items"), 45)))
     ps = f"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Win32FG {{ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }}' -ErrorAction SilentlyContinue
@@ -353,6 +426,8 @@ foreach ($e in $els) {{
 
 def _pc_ui_click(args: dict) -> str:
     """Click a named desktop UI control via Windows UI Automation InvokePattern or bounding center."""
+    if os.name != "nt":
+        return "Error: pc_ui_click is Windows-only (UI Automation); not available on this Linux machine."
     win_filter = str(args.get("window_title") or "").replace("'", "''").strip()
     ctrl_name = str(args.get("control_name") or "").replace("'", "''").strip()
     if not ctrl_name:
@@ -581,22 +656,28 @@ def _mem_task(args: dict) -> str:
 
 
 def _pc_exec_session(args: dict) -> str:
+    if (err := _approval_error("pc_exec_session", args or {})):
+        return err
     from core import desktop_skills as desk_mod
     res = desk_mod.shell_exec_session(
         str(args.get("command") or args.get("cmd") or ""),
         session_id=str(args.get("session_id") or "mcp_default"),
-        timeout_seconds=int(args.get("timeout") or args.get("timeout_seconds") or 60),
+        timeout_seconds=_safe_int(args.get("timeout") or args.get("timeout_seconds"), 60),
     )
     return json.dumps(res, ensure_ascii=False)
 
 
 def _desktop_action_mcp(args: dict) -> str:
+    if (err := _approval_error("desktop_action", args or {})):
+        return err
     from core import desktop_skills as desk_mod
     res = desk_mod.desktop_action(args or {})
     return json.dumps(res, ensure_ascii=False)
 
 
 def _pc_process_mcp(args: dict) -> str:
+    if (err := _approval_error("pc_process", args or {})):
+        return err
     from core import desktop_skills as desk_mod
     res = desk_mod.dispatch("pc_process", args or {})
     return json.dumps(res, ensure_ascii=False)
