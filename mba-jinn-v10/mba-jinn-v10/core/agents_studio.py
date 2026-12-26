@@ -674,12 +674,20 @@ def _agent_tools_and_dispatch(agent: dict[str, Any], config: dict, llm_client, t
             verdict = policy_mod.screen_action(name, a)
             if verdict["level"] == "never":
                 return {"ok": False, "result": f"COMMAND_BLOCKED: {verdict['reason']}", "needs_confirmation": False}
-            if verdict["level"] == "ask" and task_id:
+            if verdict["level"] == "ask":
+                # Fail-closed (same rule as main dispatch): without a human
+                # HUD approval the tool does not run. Connected-app tools
+                # carry their own preview gate and may proceed to preview.
                 mgr = policy_mod.get_pilot_manager()
-                if mgr.hud_active():
+                if task_id and mgr.hud_active():
                     approved, reason = mgr.request_approval(task_id, name, verdict["reason"], json.dumps(a, ensure_ascii=False)[:400])
                     if not approved:
                         return {"ok": False, "result": f"APPROVAL_DENIED ({reason}).", "needs_confirmation": True}
+                    a["confirmed"] = True
+                elif name not in conn_mod.TOOL_NAMES:
+                    return {"ok": False,
+                            "result": f"APPROVAL_REQUIRED: '{name}' requires user confirmation ({verdict['reason']}).",
+                            "needs_confirmation": True}
 
             aid = agent["id"]
             if name == "agent_web_open":
