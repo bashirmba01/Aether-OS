@@ -21,7 +21,11 @@ import requests
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 MCP_CONFIG_PATH = DATA_DIR / "mcp_servers.json"
-APPDATA_MCP_PATH = Path(os.environ.get("APPDATA", "")) / "MBACopilotPro" / "mcp_servers.json"
+# APPDATA is Windows-only; fall back to ~/.mba-jinn elsewhere so the
+# config is not written relative to the CWD on Linux/macOS.
+_APPDATA_ROOT = (Path(os.environ["APPDATA"]) if os.environ.get("APPDATA")
+                 else Path.home() / ".mba-jinn")
+APPDATA_MCP_PATH = _APPDATA_ROOT / "MBACopilotPro" / "mcp_servers.json"
 BUILTIN_SCRIPT = str(BASE_DIR / "mcp_servers" / "builtin_mcp.py")
 BROWSER_MCP_SCRIPT = str(BASE_DIR / "mcp_servers" / "browser_mcp.py")
 PYTHON_EXE = sys.executable
@@ -330,7 +334,7 @@ class McpManager:
         # Optional one-time read of Cursor/Claude desktop MCP entries if present on PC (kept disabled unless command exists)
         for ext_path in (
             Path.home() / ".cursor" / "mcp.json",
-            Path(os.environ.get("APPDATA", "")) / "Claude" / "claude_desktop_config.json",
+            _APPDATA_ROOT / "Claude" / "claude_desktop_config.json",
         ):
             if ext_path.exists():
                 try:
