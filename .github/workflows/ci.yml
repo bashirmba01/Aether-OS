@@ -1,0 +1,21 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  python-backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mba-jinn-v10/mba-jinn-v10 } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyyaml requests cryptography pytest pillow ddgs trafilatura youtube-transcript-api google-api-python-client google-auth-oauthlib twilio
+      - run: python -m pytest tests/ -q
+  node-shell:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: aether_os } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+      - run: npm test
