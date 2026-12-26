@@ -53,9 +53,12 @@ class WakeSessionTracker {
 }
 
 class WakeWordService {
-  constructor({ onEvent, spawnFn = spawn } = {}) {
+  constructor({ onEvent, spawnFn = spawn, platform = process.platform } = {}) {
     this.onEvent = onEvent || (() => {});
     this.spawnFn = spawnFn;
+    // Injectable so the lifecycle can be unit-tested with a mock spawner on
+    // non-Windows machines; production always uses the real platform.
+    this.platform = platform;
     this.armed = false;
     this.pausedForVoice = false;
     this.state = 'off'; // off | starting | armed | awake | paused
@@ -67,7 +70,7 @@ class WakeWordService {
 
   getStatus() {
     return {
-      supported: process.platform === 'win32',
+      supported: this.platform === 'win32',
       armed: this.armed,
       pausedForVoice: this.pausedForVoice,
       state: this.state,
@@ -83,7 +86,7 @@ class WakeWordService {
   }
 
   enable() {
-    if (process.platform !== 'win32') {
+    if (this.platform !== 'win32') {
       this.state = 'off';
       this.armed = false;
       this._emit('error', { message: 'Local wake listener currently requires Windows System.Speech.' });
@@ -133,7 +136,7 @@ class WakeWordService {
   }
 
   _startWorker() {
-    if (this.child || !this.armed || process.platform !== 'win32') return;
+    if (this.child || !this.armed || this.platform !== 'win32') return;
     const sysRoot = process.env.SystemRoot || 'C:\\Windows';
     const psExe = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const scriptPath = path.join(__dirname, 'wake-worker.ps1').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
